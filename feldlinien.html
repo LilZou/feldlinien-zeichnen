@@ -34,6 +34,12 @@ label.haken input { width:18px; height:18px; accent-color:var(--akzent); }
 output { font-variant-numeric:tabular-nums; }
 .auswahl { margin-top:12px; padding:10px 12px; border:1px solid var(--rand); border-radius:8px; background:var(--flaeche); }
 .auswahl h2 { margin-top:0; }
+button:disabled { opacity:.45; cursor:default; }
+.reihe.verlauf { margin:0 0 8px; }
+dialog { max-width:420px; padding:20px; color:var(--tinte); background:var(--leiste); border:1px solid var(--umriss); border-radius:10px; }
+dialog::backdrop { background:rgb(10 15 25 / .5); }
+dialog h2 { margin:0 0 6px; font-size:18px; } dialog p { margin:0 0 14px; }
+.haupt { background:var(--aktiv); border-color:var(--aktiv); color:var(--aktivschrift); } .haupt:hover { background:var(--aktiv); filter:brightness(1.12); }
 details { margin-top:18px; } summary { cursor:pointer; font-weight:600; }
 .hinweis { margin:12px 0 0; font-size:13.5px; color:var(--leise); }
 main { min-width:0; min-height:0; display:grid; place-items:center; padding:20px; }
@@ -47,6 +53,7 @@ main { min-width:0; min-height:0; display:grid; place-items:center; padding:20px
 <body>
 <aside>
   <header><h1>Feldlinien zeichnen</h1><button id="thema"></button></header>
+  <div class="reihe verlauf"><button id="zurueck" title="Strg+Z">↶ Rückgängig</button><button id="vor" title="Strg+Y">↷ Wiederholen</button></div>
   <div class="vorlagen" id="vorlagen"></div>
   <div id="koerper"></div>
   <h2>Darstellung</h2>
@@ -63,6 +70,11 @@ main { min-width:0; min-height:0; display:grid; place-items:center; padding:20px
   <p class="hinweis" id="hinweis"></p>
 </aside>
 <main><svg id="bild" xmlns="http://www.w3.org/2000/svg" aria-label="Feldlinienbild"></svg></main>
+<dialog id="frage" aria-labelledby="fragetext">
+  <h2 id="fragetext">Änderungen speichern?</h2>
+  <p>Deine Zeichnung hat Änderungen, die noch nicht gespeichert sind.</p>
+  <form method="dialog" class="reihe"><button value="sichern" class="haupt">Speichern und weiter</button><button value="weiter">Nicht speichern</button><button value="">Abbrechen</button></form>
+</dialog>
 
 <script id="kern">
 'use strict';
@@ -380,6 +392,7 @@ const ARTEN = {
 let Z, wahl = new Set(), nr = 0, speicher = {}, bereich = null;
 
 function laden(name) {
+  if (Z) festhalten();
   const v = VORLAGEN[name];
   Z = { ...(Z || { pot: false, stufen: 5, sw: false, staerke: .5, pfeil: 1, ort: .5, B: 16, H: 10, maszstab: 1, rahmen: false, innen: true, raster: true, gitter: 'aus', gitterMit: false }), titel: '',
     name, art: v.art, n: ARTEN[v.art].linien[2], koerper: v.koerper.map(k => ({ ...k, id: 'k' + nr++ })),
@@ -387,6 +400,7 @@ function laden(name) {
   if (v.probe) [Z.probe.x, Z.probe.y] = v.probe;
   wahl.clear();
   for (const d of $('vorlagen').children) d.open = name in GRUPPEN[d.dataset.gruppe];
+  sauber = inhalt();
   oberflaeche(); zeichnen();
 }
 
@@ -529,9 +543,43 @@ function randregler() {
 }
 let geplant = false, still = false;
 function zeichnen() {
+  clearTimeout(uhr); uhr = setTimeout(festhalten, 300);
   if (geplant) return; geplant = true;
   requestAnimationFrame(() => { geplant = false; randregler(); const f = document.activeElement?.dataset?.id; $('bild').setAttribute('viewBox', `-.05 -.05 ${Z.B + .1} ${Z.H + .1}`); $('bild').innerHTML = bildInhalt(false); if (f) { still = true; $('bild').querySelector(`[data-id="${f}"]`)?.focus({ preventScroll: true }); still = false; } });
 }
+
+/* ---- Rückgängig: nach jeder abgeschlossenen Änderung einen Stand merken ---- */
+let verlauf = [], pos = -1, sauber = '', uhr = 0, schieben = false;
+/* Was beim Wechsel der Vorlage verloren ginge. Ansichtseinstellungen bleiben ja erhalten. */
+const inhalt = () => JSON.stringify([Z.art, Z.n, Z.koerper.map(({ id, ...k }) => k), Z.probe, Z.C, Z.titel]);
+const ungespeichert = () => inhalt() !== sauber;
+function festhalten() {
+  clearTimeout(uhr);
+  if (zug || schieben) { uhr = setTimeout(festhalten, 200); return; }
+  const z = JSON.stringify(Z); if (verlauf[pos]?.z === z) return;
+  verlauf.length = pos + 1; verlauf.push({ z, sauber }); if (verlauf.length > 100) verlauf.shift();
+  pos = verlauf.length - 1; verlaufKnoepfe();
+}
+function verlaufKnoepfe() { $('zurueck').disabled = pos < 1; $('vor').disabled = pos >= verlauf.length - 1; }
+function springen(d) {
+  if (zug || schieben) return; festhalten();
+  if (!verlauf[pos + d]) return; pos += d;
+  const art = Z.art; Z = JSON.parse(verlauf[pos].z); sauber = verlauf[pos].sauber;
+  wahl = new Set([...wahl].filter(id => id === 'probe' ? Z.probe.an : Z.koerper.some(k => k.id === id)));
+  if (art !== Z.art) kategorieZeigen();
+  oberflaeche(); zeichnen(); verlaufKnoepfe();
+}
+const kategorieZeigen = () => { for (const d of $('vorlagen').children) d.open = Object.values(GRUPPEN[d.dataset.gruppe]).some(v => v.art === Z.art); };
+$('zurueck').onclick = () => springen(-1); $('vor').onclick = () => springen(1);
+document.querySelector('aside').addEventListener('pointerdown', e => { if (e.target.type === 'range') schieben = true; });
+for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, () => schieben = false);
+/* Vor dem Ersetzen der Zeichnung nachfragen */
+function fortfahren() {
+  if (!ungespeichert()) return Promise.resolve(true);
+  const d = $('frage'); d.returnValue = ''; d.showModal();
+  return new Promise(f => d.addEventListener('close', () => { if (d.returnValue === 'sichern') sichern(); f(d.returnValue !== ''); }, { once: true }));
+}
+addEventListener('beforeunload', e => { if (ungespeichert()) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---- Bedienfeld ---- */
 function regler(ziel, text, obj, feld, min, max, schritt, form = v => v, danach) {
@@ -666,23 +714,28 @@ async function pngBlob() {
   const c = document.createElement('canvas'); c.width = Math.round(Z.B * px); c.height = Math.round(Z.H * px); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
   return new Promise(f => c.toBlob(f, 'image/png'));
 }
-$('titel').oninput = e => Z.titel = e.target.value;
-const sichern = () => speichern(new Blob([zeichnungSchreiben(Z)], { type: 'application/json' }), '.json');
+$('titel').oninput = e => { festhalten(); Z.titel = e.target.value; verlauf[pos].z = JSON.stringify(Z); };
+function sichern() { speichern(new Blob([zeichnungSchreiben(Z)], { type: 'application/json' }), '.json'); festhalten(); sauber = inhalt(); if (verlauf[pos]) verlauf[pos].sauber = sauber; }
 function oeffnen(text, datei = '') {
-  const q = zeichnungLesen(text);
+  const q = zeichnungLesen(text); festhalten();
   if (!q.titel) q.titel = datei.replace(/\.json$/i, '');
   if (!Object.hasOwn(VORLAGEN, q.name)) q.name = '';
   q.koerper.forEach(k => k.id = 'k' + nr++); q.probe.id = 'probe'; Z = q; wahl.clear();
-  for (const d of $('vorlagen').children) d.open = Object.values(GRUPPEN[d.dataset.gruppe]).some(v => v.art === q.art);
+  sauber = inhalt(); kategorieZeigen();
   oberflaeche(); zeichnen();
 }
 $('sichern').onclick = sichern;
 $('oeffnen').onclick = () => $('datei').click();
 $('datei').onchange = async e => {
   const d = e.target.files[0]; e.target.value = ''; if (!d) return;
-  try { oeffnen(await d.text(), d.name); melde('Geöffnet: ' + d.name); } catch (f) { melde(f.message); }
+  try { const t = await d.text(); zeichnungLesen(t); if (!await fortfahren()) return; oeffnen(t, d.name); melde('Geöffnet: ' + d.name); } catch (f) { melde(f.message); }
 };
-addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); sichern(); } });
+addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || $('frage').open) return;
+  const t = e.key.toLowerCase();
+  if (t === 's' && !e.shiftKey) { e.preventDefault(); sichern(); }
+  else if (e.target !== $('titel') && (t === 'z' || t === 'y')) { e.preventDefault(); springen(t === 'y' || e.shiftKey ? 1 : -1); }
+});
 $('svg').onclick = () => speichern(new Blob([svgText()], { type: 'image/svg+xml' }), '.svg');
 $('png').onclick = async () => speichern(await pngBlob(), '.png');
 $('kopieren').onclick = async () => { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob() })]); melde('Bild kopiert. In Word mit Strg+V einfügen.'); } catch { melde('Kopieren hat dieser Browser nicht erlaubt. Speichere das Bild stattdessen als PNG.'); } };
@@ -692,11 +745,11 @@ let dunkel = matchMedia('(prefers-color-scheme: dark)').matches;
 try { const m = localStorage.getItem('feldlinien-thema'); if (m) dunkel = m === 'dunkel'; } catch {}
 function thema() { document.documentElement.classList.toggle('dunkel', dunkel); $('thema').textContent = dunkel ? 'Hell' : 'Dunkel'; $('thema').title = `Oberfläche auf ${dunkel ? 'hell' : 'dunkel'} umschalten`; }
 $('thema').onclick = () => { dunkel = !dunkel; thema(); try { localStorage.setItem('feldlinien-thema', dunkel ? 'dunkel' : 'hell'); } catch {} };
-thema();
+thema(); verlaufKnoepfe();
 
 for (const g in GRUPPEN) {
   const d = document.createElement('details'), i = document.createElement('div'); d.name = 'feld'; d.dataset.gruppe = g; d.innerHTML = `<summary>${g}</summary>`; d.append(i);
-  for (const n in GRUPPEN[g]) knopf(i, n, () => laden(n)); $('vorlagen').append(d);
+  for (const n in GRUPPEN[g]) knopf(i, n, async () => { if (await fortfahren()) laden(n); }); $('vorlagen').append(d);
 }
 laden('Plus und Minus');
 </script>
