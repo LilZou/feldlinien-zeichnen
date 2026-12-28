@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const html = readFileSync(new URL('../feldlinien.html', import.meta.url), 'utf8');
 const kern = html.match(/<script id="kern">([\s\S]*?)<\/script>/)[1];
-const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,raster,konturen,zuschneiden};')();
+const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,hufMasse,raster,konturen,zuschneiden};')();
 const nah = (a, b, t) => assert.ok(Math.abs(a - b) < t, `${a} statt ${b}`);
 
 test('Feld der Strecke ist der negative Gradient des Potentials', () => {
@@ -63,5 +63,33 @@ test('Magnet: jede Linie läuft in Feldrichtung, auch bei gedrehten Magneten', (
       for (let i = 1; i < p.length; i++) { const d = [p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]], b = F.B((p[i][0] + p[i - 1][0]) / 2, (p[i][1] + p[i - 1][1]) / 2); alle++; if (d[0] * b[0] + d[1] * b[1] > 0) gut++; }
       if (alle > 8) assert.ok(gut / alle > .75, `w=${w} n=${n}: nur ${gut} von ${alle}`);
     }
+  }
+});
+
+const HUF = { form: 'huf', x: 0, y: 0, w: 0, l: 6, b: 4.4, d: 1.2 };
+test('Hufeisen: Feld quellenfrei, außerhalb wirbelfrei, zwischen den Polen von N nach S', () => {
+  const F = K.magnetfeld([HUF]), h = 1e-4;
+  assert.ok(F.B(2, 0)[1] < 0); assert.ok(F.B(2, 1.6)[0] > 0); assert.ok(F.B(2, -1.6)[0] < 0);
+  assert.ok(K.magnetfeld([{ ...HUF, um: true }]).B(2, 0)[1] > 0);
+  for (const [x, y] of [[2, .3], [4, 1], [-4, 1], [0, 3]]) {
+    const dx = F.B(x + h, y).map((v, i) => (v - F.B(x - h, y)[i]) / 2 / h), dy = F.B(x, y + h).map((v, i) => (v - F.B(x, y - h)[i]) / 2 / h);
+    nah(dx[0] + dy[1], 0, 1e-5); nah(dx[1] - dy[0], 0, 1e-5);
+  }
+});
+test('Hufeisen: Linien geschlossen oder bis zum Rand, n Linien im Bogen, richtige Richtung', () => {
+  for (const M of [[HUF], [{ ...HUF, w: 45, um: true }], [{ ...HUF, d: 2, b: 3, l: 3 }]]) for (const n of [5, 8]) {
+    const L = K.magnetLinien(M, n, 16, 12), F = K.magnetfeld(M), m = M[0], h = K.hufMasse(m), w = m.w * Math.PI / 180; let schnitte = 0;
+    for (const p of L) {
+      const a = p[0], b = p.at(-1);
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-9) for (const q of [a, b]) assert.ok(Math.abs(q[0]) >= 8 || Math.abs(q[1]) >= 6, `offenes Ende ${q}`);
+      let gut = 0;
+      for (let i = 1; i < p.length; i++) {
+        const d = [p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]], f = F.B((p[i][0] + p[i - 1][0]) / 2, (p[i][1] + p[i - 1][1]) / 2); if (d[0] * f[0] + d[1] * f[1] > 0) gut++;
+        const lok = q => [q[0] * Math.cos(w) + q[1] * Math.sin(w), q[1] * Math.cos(w) - q[0] * Math.sin(w)], [u, v] = [lok(p[i - 1]), lok(p[i])];
+        if (u[1] * v[1] <= 0 && u[1] !== v[1] && u[0] < h.mitte - h.ri && u[0] > h.mitte - h.ra) schnitte++;
+      }
+      if (p.length > 9) assert.ok(gut / p.length > .75);
+    }
+    assert.equal(schnitte, n);
   }
 });
