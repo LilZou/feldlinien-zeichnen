@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" fill="#22304a"/>
+  <!-- Feldlinien zwischen Plus- und Minusladung -->
+  <path d="M262 512H762M262 512H-40M762 512H1064M262 512A250.0 250.0 0 0 1 762 512M262 512A250.0 250.0 0 0 0 762 512M262 512A373.6 373.6 0 1 1 762 512M262 512A373.6 373.6 0 1 0 762 512" fill="none" stroke="#f6f4ea" stroke-width="36"/>
+  <path d="M570 262.0L468 202.0L492 262.0L468 322.0ZM570 762.0L468 702.0L492 762.0L468 822.0ZM570 512L468 452L492 512L468 572Z" fill="#f6f4ea" stroke="#f6f4ea" stroke-width="8" stroke-linejoin="round"/>
+  <circle cx="262" cy="512" r="146" fill="#e5574f" stroke="#22304a" stroke-width="26"/><path d="M192 512h140M262 442v140" stroke="#fff" stroke-width="42" stroke-linecap="round"/>
+  <circle cx="762" cy="512" r="146" fill="#3f83c4" stroke="#22304a" stroke-width="26"/><path d="M692 512h140" stroke="#fff" stroke-width="42" stroke-linecap="round"/>
+</svg>
