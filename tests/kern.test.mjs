@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const html = readFileSync(new URL('../feldlinien.html', import.meta.url), 'utf8');
+const kern = html.match(/<script id="kern">([\s\S]*?)<\/script>/)[1];
+const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,raster,konturen,zuschneiden};')();
+const nah = (a, b, t) => assert.ok(Math.abs(a - b) < t, `${a} statt ${b}`);
+
+test('Feld der Strecke ist der negative Gradient des Potentials', () => {
+  const s = K.strecke(-1, .3, 2, 1), h = 1e-5, [x, y] = [.7, -1.1], e = K.streckeFeld(s, x, y);
+  nah(e[0], -(K.streckePot(s, x + h, y) - K.streckePot(s, x - h, y)) / 2 / h, 1e-6);
+  nah(e[1], -(K.streckePot(s, x, y + h) - K.streckePot(s, x, y - h)) / 2 / h, 1e-6);
+});
+test('Dipol: alle Linien führen von Plus nach Minus', () => {
+  const L = K.punktLinien([{ x: -2.5, y: 0, q: 1 }, { x: 2.5, y: 0, q: -1 }], 12, 16, 10);
+  assert.equal(L.length, 12);
+  for (const p of L) { nah(p[0][0], -2.5, .01); nah(p.at(-1)[0], 2.5, .01); }
+});
+test('Ladungen +2 und -1: 24 Linien beginnen bei Plus, 12 enden bei Minus', () => {
+  const L = K.punktLinien([{ x: -2.5, y: 0, q: 2 }, { x: 2.5, y: 0, q: -1 }], 12, 16, 10);
+  assert.equal(L.filter(p => Math.hypot(p[0][0] + 2.5, p[0][1]) < .01).length, 24);
+  assert.equal(L.filter(p => Math.hypot(p.at(-1)[0] - 2.5, p.at(-1)[1]) < .01).length, 12);
+});
+test('Massen: Feldlinien zeigen zur Masse hin', () => {
+  for (const p of K.punktLinien([{ x: 1, y: 0, q: -1 }], 8, 16, 10)) nah(Math.hypot(p.at(-1)[0] - 1, p.at(-1)[1]), 0, .01);
+});
+test('Kondensator: Platten auf Potential ±1, Mitte nahezu homogen', () => {
+  const C = K.kondensator(8, 2);
+  for (const x of [-3.9, -2, 0, 3]) { nah(C.pot(x, 1.12), 1, .02); nah(C.pot(x, -1.12), -1, .02); }
+  nah(C.feld(0, 0)[1], -1, .01); nah(C.feld(2, .5)[1], -1, .02);
+});
+test('Kondensator: Feld steht senkrecht auf dem Metall', () => {
+  const C = K.kondensator(8, 3);
+  for (const [x, y, n] of [[1.3, 1.46, 1], [3.5, 1.46, 1], [-2.2, 1.79, 1], [4.04, 1.62, 0]]) { const e = C.feld(x, y); assert.ok(Math.abs(e[1 - n]) < .08 * Math.abs(e[n]), `${x},${y}: ${e}`); }
+});
+test('Kondensator: Linienzahl und Enden auf den Platten', () => {
+  const C = K.kondensator(8, 3), L = K.kondensatorLinien(C, 11, 0, 16, 10);
+  assert.equal(L.length, 11);
+  for (const p of L) { nah(p[0][1], 1.5, .01); nah(p.at(-1)[1], -1.5, .01); }
+  assert.equal(K.randMax(C, 10), 2); /* Ladung außen: 0,19 je Seite, je Linie 0,0925 */
+  for (const n of [4, 10, 11, 25]) for (const r of [0, 1, 50]) { const m = Math.min(r, K.randMax(C, n)), l = K.kondensatorLinien(C, n, r, 400, 400); assert.equal(new Set(l.map(p => p[0].map(v => v.toFixed(4)).join())).size >= n + 2 * m, true, `n=${n} r=${r}`); }
+});
+test('Magnet: Feld ist quellenfrei, innen von S nach N gerichtet', () => {
+  const F = K.magnetfeld([{ x: 0, y: 0, w: 0, l: 5, b: 1.4 }]), h = 1e-4;
+  assert.ok(F.B(0, 0)[0] > 0); assert.ok(F.B(0, 1.5)[0] < 0);
+  for (const [x, y] of [[1, .2], [3, 1], [-2, 2]]) nah((F.B(x + h, y)[0] - F.B(x - h, y)[0] + F.B(x, y + h)[1] - F.B(x, y - h)[1]) / 2 / h, 0, 1e-5);
+});
+test('Magnet: jede Linie ist geschlossen oder endet erst am Bildrand', () => {
+  for (const M of [[{ x: 0, y: 0, w: 0, l: 5, b: 1.4 }], [{ x: -3.5, y: 0, w: 0, l: 4, b: 1.2 }, { x: 3.5, y: 1, w: 150, l: 4, b: 1.2 }]]) for (const n of [7, 8]) {
+    const L = K.magnetLinien(M, n, 16, 10); let zu = 0;
+    for (const p of L) { const [a, b] = [p[0], p.at(-1)]; if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-9) { zu++; continue; } for (const q of [a, b]) assert.ok(Math.abs(q[0]) >= 8 || Math.abs(q[1]) >= 5, `offenes Ende ${q}`); }
+    assert.ok(zu > 0);
+  }
+});
+test('Zuschneiden am Rand', () => {
+  const t = K.zuschneiden([[-20, 0], [20, 0]], 16, 10); assert.equal(t.length, 1); assert.deepEqual(t[0].p, [[-8, 0], [8, 0]]); assert.ok(t[0].von && t[0].bis);
+});
+test('Magnet: jede Linie läuft in Feldrichtung, auch bei gedrehten Magneten', () => {
+  for (let w = 0; w < 360; w += 15) for (const n of [5, 8, 16]) {
+    const M = [{ x: 0, y: 0, w, l: 5, b: 1.4 }], F = K.magnetfeld(M);
+    for (const p of K.magnetLinien(M, n, 16, 10)) {
+      let gut = 0, alle = 0;
+      for (let i = 1; i < p.length; i++) { const d = [p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]], b = F.B((p[i][0] + p[i - 1][0]) / 2, (p[i][1] + p[i - 1][1]) / 2); alle++; if (d[0] * b[0] + d[1] * b[1] > 0) gut++; }
+      if (alle > 8) assert.ok(gut / alle > .75, `w=${w} n=${n}: nur ${gut} von ${alle}`);
+    }
+  }
+});

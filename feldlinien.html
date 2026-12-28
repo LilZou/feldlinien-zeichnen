@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feldlinien zeichnen</title>
+<style>
+:root { color-scheme:light; --tinte:#22304a; --akzent:#c65a10; --rand:#cfd8e3; --flaeche:#f3f6fa; --leiste:#fff; --umriss:#9aa9bb; --leise:#4a5a72; --aktiv:#22304a; --aktivschrift:#fff; }
+:root.dunkel { color-scheme:dark; --tinte:#e4e9f0; --akzent:#f0924a; --rand:#3b4657; --flaeche:#161c26; --leiste:#202836; --umriss:#5d6b80; --leise:#a9b5c5; --aktiv:#f0924a; --aktivschrift:#1a1206; }
+* { box-sizing:border-box; }
+body { margin:0; height:100dvh; display:grid; grid-template-columns:330px 1fr; color:var(--tinte); font:15px/1.4 "Segoe UI","Noto Sans","Helvetica Neue",Arial,sans-serif; background:var(--flaeche); }
+aside { overflow:auto; padding:16px; background:var(--leiste); border-right:1px solid var(--rand); }
+header { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+h1 { font-size:20px; margin:0; }
+h2 { font-size:15px; margin:20px 0 8px; }
+button, select, input { font:inherit; color:inherit; }
+button { padding:7px 10px; background:var(--leiste); border:1px solid var(--umriss); border-radius:6px; cursor:pointer; }
+button:hover { background:var(--flaeche); }
+button[aria-pressed=true] { background:var(--aktiv); border-color:var(--aktiv); color:var(--aktivschrift); }
+:focus-visible { outline:3px solid var(--akzent); outline-offset:1px; }
+.vorlagen details { margin:0; border-bottom:1px solid var(--rand); }
+.vorlagen summary { padding:9px 2px; }
+.vorlagen details div { display:grid; gap:6px; padding:2px 0 12px; }
+.vorlagen button { text-align:left; }
+label.wahl { display:grid; grid-template-columns:1fr auto; align-items:center; margin-top:9px; }
+label.wahl select { padding:5px 8px; background:var(--leiste); border:1px solid var(--umriss); border-radius:6px; }
+.reihe { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+label.regler { display:grid; grid-template-columns:1fr auto; margin-top:9px; }
+label.regler input { grid-column:1/3; width:100%; margin:2px 0 0; accent-color:var(--akzent); }
+label.haken { display:flex; gap:8px; align-items:center; margin-top:9px; }
+label.haken input { width:18px; height:18px; accent-color:var(--akzent); }
+output { font-variant-numeric:tabular-nums; }
+.auswahl { margin-top:12px; padding:10px 12px; border:1px solid var(--rand); border-radius:8px; background:var(--flaeche); }
+.auswahl h2 { margin-top:0; }
+details { margin-top:18px; } summary { cursor:pointer; font-weight:600; }
+.hinweis { margin:12px 0 0; font-size:13.5px; color:var(--leise); }
+main { min-width:0; min-height:0; display:grid; place-items:center; padding:20px; }
+#bild { display:block; width:100%; height:100%; min-height:0; touch-action:none; }
+#bild [data-id] { cursor:grab; }
+#bild [data-id]:focus { outline:none; }
+#meldung { min-height:1.4em; margin:8px 0 0; font-size:14px; }
+@media (max-width:760px) { body { height:auto; grid-template-columns:1fr; } main { order:-1; height:58vw; min-height:260px; padding:8px; position:sticky; top:0; background:var(--flaeche); border-bottom:1px solid var(--rand); } aside { border:0; } }
+</style>
+</head>
+<body>
+<aside>
+  <header><h1>Feldlinien zeichnen</h1><button id="thema"></button></header>
+  <div class="vorlagen" id="vorlagen"></div>
+  <div id="koerper"></div>
+  <h2>Darstellung</h2>
+  <div id="darstellung"></div>
+  <h2>Bild übernehmen</h2>
+  <div class="reihe">
+    <button id="svg">SVG speichern</button><button id="png">PNG speichern</button><button id="kopieren">Bild kopieren</button>
+  </div>
+  <p id="meldung" role="status"></p>
+  <details><summary>Erweitert</summary><div id="erweitert"></div></details>
+  <p class="hinweis" id="hinweis"></p>
+</aside>
+<main><svg id="bild" xmlns="http://www.w3.org/2000/svg" aria-label="Feldlinienbild"></svg></main>
+
+<script id="kern">
+'use strict';
+/* Rechenkern, ohne Oberfläche. Längen in cm, y zeigt nach oben. */
+
+/* Gleichmäßig belegte Strecke in 2D: Potential -∫ln r ds und Feld ∫r/r² ds */
+function strecke(x1, y1, x2, y2) {
+  const l = Math.hypot(x2 - x1, y2 - y1);
+  return { mx: (x1 + x2) / 2, my: (y1 + y2) / 2, a: l / 2, tx: (x2 - x1) / l, ty: (y2 - y1) / l };
+}
+function streckePot(s, x, y) {
+  const dx = x - s.mx, dy = y - s.my, u = dx * s.tx + dy * s.ty, v = dy * s.tx - dx * s.ty;
+  const F = w => { const r = w * w + v * v; return (r ? .5 * w * Math.log(r) : 0) - w + (v ? v * Math.atan(w / v) : 0); };
+  return F(u - s.a) - F(u + s.a);
+}
+function streckeFeld(s, x, y) {
+  const dx = x - s.mx, dy = y - s.my, u = dx * s.tx + dy * s.ty, v = dy * s.tx - dx * s.ty;
+  const p = u + s.a, m = u - s.a, eu = .5 * Math.log((p * p + v * v + 1e-18) / (m * m + v * v + 1e-18));
+  const ev = v ? Math.atan(p / v) - Math.atan(m / v) : 0;
+  return [eu * s.tx - ev * s.ty, eu * s.ty + ev * s.tx];
+}
+
+/* ---- Punktladungen und Massen (Massen als negative Ladungen) ---- */
+function punktFeld(K, x, y) {
+  let ex = 0, ey = 0;
+  for (const k of K) { const dx = x - k.x, dy = y - k.y, r = Math.hypot(dx, dy) || 1e-9, f = k.q / (r * r * r); ex += f * dx; ey += f * dy; }
+  return [ex, ey];
+}
+function punktPot(K, x, y) { let p = 0; for (const k of K) p += k.q / Math.max(Math.hypot(x - k.x, y - k.y), 1e-3); return p; }
+
+function punktLinien(K, n, B, H) {
+  const weit = 1e4 * Math.max(B, H), FANG = .05;
+  const einheit = (x, y, s) => { const [a, b] = punktFeld(K, x, y), l = Math.hypot(a, b) || 1; return [s * a / l, s * b / l]; };
+  function verfolge(k, w) {
+    const s = Math.sign(k.q); let x = k.x + .04 * Math.cos(w), y = k.y + .04 * Math.sin(w);
+    const p = [[k.x, k.y], [x, y]]; let ziel = null;
+    for (let i = 0; i < 5000; i++) {
+      let d = Infinity;
+      for (const o of K) { const r = Math.hypot(x - o.x, y - o.y); if (r < d) d = r; if (o.q * k.q < 0 && r < FANG) ziel = o; }
+      if (ziel) { p.push([ziel.x, ziel.y]); break; }
+      if (Math.hypot(x, y) > weit) break;
+      const innen = Math.abs(x) < B / 2 + 1 && Math.abs(y) < H / 2 + 1, h = innen ? Math.min(.06 * d + .002, .1) : .06 * d;
+      const a = einheit(x, y, s), b = einheit(x + h / 2 * a[0], y + h / 2 * a[1], s), c = einheit(x + h / 2 * b[0], y + h / 2 * b[1], s), e = einheit(x + h * c[0], y + h * c[1], s);
+      x += h / 6 * (a[0] + 2 * b[0] + 2 * c[0] + e[0]); y += h / 6 * (a[1] + 2 * b[1] + 2 * c[1] + e[1]);
+      p.push([x, y]);
+    }
+    return { p: s > 0 ? p : p.reverse(), ziel, vor: s > 0 ? p[p.length - 2] : p[1] };
+  }
+  const summe = v => K.filter(k => k.q * v > 0).reduce((a, k) => a + Math.abs(k.q), 0);
+  const plus = summe(1), minus = summe(-1);
+  /* Bei der schwächeren Sorte anfangen: deren Linien enden alle bei der stärkeren. */
+  const s = !minus || (plus && plus <= minus) ? 1 : -1;
+  const linien = [], ankunft = new Map(K.map(k => [k, []]));
+  for (const k of K.filter(k => k.q * s > 0)) {
+    const z = Math.round(n * Math.abs(k.q)), rest = K.filter(o => o !== k), [ex, ey] = punktFeld(rest, k.x, k.y);
+    const fremd = Math.hypot(ex, ey) > 1e-9, w0 = fremd ? Math.atan2(ey, ex) : 0;
+    for (let i = 0; i < z; i++) {
+      const l = verfolge(k, w0 + (i + (fremd ? .5 : 0)) * 2 * Math.PI / z);
+      linien.push(l.p);
+      if (l.ziel) ankunft.get(l.ziel).push(Math.atan2(l.vor[1] - l.ziel.y, l.vor[0] - l.ziel.x));
+    }
+  }
+  /* Übrige Linien der stärkeren Sorte in die größten Winkellücken setzen */
+  for (const k of K.filter(k => k.q * s < 0)) {
+    const w = ankunft.get(k).sort((a, b) => a - b), fehlt = Math.round(n * Math.abs(k.q)) - w.length;
+    if (fehlt <= 0) continue;
+    const l = w.length ? w.map((a, i) => ({ a, g: (i + 1 < w.length ? w[i + 1] : w[0] + 2 * Math.PI) - a, z: 0 })) : [{ a: 0, g: 2 * Math.PI, z: 0 }];
+    const offen = l.filter(o => !verfolge(k, o.a + o.g / 2).ziel); if (!offen.length) continue;
+    for (let i = 0; i < fehlt; i++) offen.reduce((b, c) => c.g / (c.z + 1) > b.g / (b.z + 1) + 1e-6 ? c : b).z++;
+    for (const o of offen) for (let i = 1; i <= o.z; i++) { const t = verfolge(k, o.a + i * o.g / (o.z + 1)); if (!t.ziel) linien.push(t.p); }
+  }
+  return linien;
+}
+
+/* ---- Plattenkondensator: Ladungsverteilung auf zwei dicken Platten (2D) ----
+   Obere Platte Potential +1, untere -1, Mittelpunkt im Ursprung. */
+function kondensator(L, d, dicke = .25) {
+  const S = [], NL = 34, ND = 5;
+  const teile = (x1, y1, x2, y2, N, U) => { const f = i => (1 - Math.cos(Math.PI * i / N)) / 2; for (let i = 0; i < N; i++) S.push(Object.assign(strecke(x1 + (x2 - x1) * f(i), y1 + (y2 - y1) * f(i), x1 + (x2 - x1) * f(i + 1), y1 + (y2 - y1) * f(i + 1)), { U })); };
+  for (const v of [1, -1]) {
+    const i = v * d / 2, a = v * (d / 2 + dicke), r = L / 2;
+    teile(-r, i, r, i, NL, v); teile(r, i, r, a, ND, v); teile(r, a, -r, a, NL, v); teile(-r, a, -r, i, ND, v);
+  }
+  const N = S.length, M = S.map(s => [...S.map(t => streckePot(t, s.mx, s.my)), 1, s.U]);
+  M.push([...S.map(s => 2 * s.a), 0, 0]);
+  for (let c = 0; c <= N; c++) {
+    let p = c; for (let r = c + 1; r <= N; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = c + 1; r <= N; r++) { const f = M[r][c] / M[c][c]; if (f) for (let k = c; k <= N + 1; k++) M[r][k] -= f * M[c][k]; }
+  }
+  const q = new Array(N + 1);
+  for (let r = N; r >= 0; r--) { let v = M[r][N + 1]; for (let k = r + 1; k <= N; k++) v -= M[r][k] * q[k]; q[r] = v / M[r][r]; }
+  S.forEach((s, i) => s.q = q[i]);
+  const C = {
+    L, d, dicke, S,
+    pot: (x, y) => { let p = q[N]; for (const s of S) p += s.q * streckePot(s, x, y); return p; },
+    feld: (x, y) => { let a = 0, b = 0; for (const s of S) { const e = streckeFeld(s, x, y); a += s.q * e[0]; b += s.q * e[1]; } return [a, b]; },
+    innen: (x, y) => Math.abs(x) < L / 2 && Math.abs(y) > d / 2 && Math.abs(y) < d / 2 + dicke
+  };
+  return C;
+}
+function randMax(C, n) {
+  /* So viele Linien je Seite gibt die Ladung außerhalb der Innenfläche her */
+  const q = C.S.slice(0, C.S.length / 2).map(s => s.q * 2 * s.a), innen = q.slice(0, 34).reduce((a, b) => a + b), alles = q.reduce((a, b) => a + b);
+  const k0 = n % 2 ? 0 : .5; return Math.max(0, Math.floor(alles / 2 / (innen / n) - k0 - 1e-9) + 1 - Math.ceil(n / 2));
+}
+function kondensatorLinien(C, n, rand, B, H) {
+  /* Startpunkte nach gleicher Ladung verteilen: von der Innenmitte nach rechts um die Kante herum */
+  const { L, d, dicke, S } = C, ziel = [], weg = [];
+  const oben = S.slice(0, S.length / 2);
+  const NL = 34, ND = 5;
+  for (let i = NL / 2; i < NL; i++) weg.push(oben[i]);
+  for (let i = NL; i < NL + ND; i++) weg.push(oben[i]);
+  for (let i = NL + ND; i < NL + ND + NL / 2; i++) weg.push(oben[i]);
+  const qInnen = weg.slice(0, NL / 2).reduce((a, s) => a + s.q * 2 * s.a, 0) * 2, dQ = qInnen / n;
+  const zahl = Math.ceil(n / 2) + Math.min(rand, randMax(C, n));
+  let summe = 0, k = 0;
+  for (const s of weg) {
+    const q = s.q * 2 * s.a;
+    while (k < zahl) {
+      const Q = (k + (n % 2 ? 0 : .5)) * dQ; if (Q > summe + q) break;
+      const t = (Q - summe) / q * 2 - 1; ziel.push([s.mx + t * s.a * s.tx, s.my + t * s.a * s.ty, s.ty, -s.tx]); k++;
+    }
+    summe += q;
+  }
+  const linien = [];
+  for (const [x0, y0, tx, ty] of ziel) {
+    let nx = tx, ny = ty; if (C.innen(x0 + .01 * nx, y0 + .01 * ny)) { nx = -nx; ny = -ny; }
+    let x = x0 + .02 * nx, y = y0 + .02 * ny, an = false; const p = [[x0, y0], [x, y]];
+    for (let i = 0; i < 1500; i++) {
+      if (Math.abs(x) > B * .8 || Math.abs(y) > H * .8) break;
+      const h = .07, a = C.feld(x, y), la = Math.hypot(...a), b = C.feld(x + h / 2 * a[0] / la, y + h / 2 * a[1] / la), lb = Math.hypot(...b);
+      const X = x + h * b[0] / lb, Y = y + h * b[1] / lb;
+      if (C.innen(X, Y)) {
+        let u = 0, o = 1; for (let j = 0; j < 20; j++) { const m = (u + o) / 2; C.innen(x + m * (X - x), y + m * (Y - y)) ? o = m : u = m; }
+        p.push([x + u * (X - x), y + u * (Y - y)]); an = true; break;
+      }
+      x = X; y = Y; p.push([x, y]);
+    }
+    const alle = an ? [p] : [p, p.map(([a, b]) => [a, -b]).reverse()];
+    for (const l of alle) { linien.push(l); if (Math.abs(x0) > 1e-9) linien.push(l.map(([a, b]) => [-a, b])); }
+  }
+  return linien;
+}
+
+/* ---- Stabmagnete: homogene Magnetisierung, Feldlinien = Höhenlinien des Vektorpotentials ---- */
+function magnetStroeme(m) {
+  const w = m.w * Math.PI / 180, c = Math.cos(w), s = Math.sin(w), P = (u, v) => [m.x + u * c - v * s, m.y + u * s + v * c], a = m.l / 2, b = m.b / 2;
+  return [[strecke(...P(-a, b), ...P(a, b)), 1], [strecke(...P(-a, -b), ...P(a, -b)), -1]];
+}
+function magnetfeld(M) {
+  const S = M.flatMap(magnetStroeme);
+  return {
+    A: (x, y) => { let p = 0; for (const [s, k] of S) p += k * streckePot(s, x, y); return p; },
+    B: (x, y) => { let a = 0, b = 0; for (const [s, k] of S) { const e = streckeFeld(s, x, y); a -= k * e[1]; b += k * e[0]; } return [a, b]; }
+  };
+}
+function imMagnet(m, x, y) {
+  const w = m.w * Math.PI / 180, dx = x - m.x, dy = y - m.y;
+  return Math.abs(dx * Math.cos(w) + dy * Math.sin(w)) < m.l / 2 && Math.abs(dy * Math.cos(w) - dx * Math.sin(w)) < m.b / 2;
+}
+function magnetLinien(M, n, B, H) {
+  if (!M.length) return [];
+  const F = magnetfeld(M), m = M[0], [s] = [{ ...m, x: 0, y: 0, w: 0 }], E = magnetfeld([s]);
+  const dA = (E.A(0, s.b / 2) - E.A(0, -s.b / 2)) / n, g = raster(F.A, B, H, .07);
+  const ab = n % 2 ? 0 : .5, stufen = [];
+  for (let k = Math.ceil(g.min / dA - ab); (k + ab) * dA < g.max; k++) stufen.push((k + ab) * dA + 1e-7);
+  return konturen(g, stufen).map(p => {
+    /* Richtung an vielen Stellen prüfen, weil das Feld an der Magnetoberfläche springt */
+    let summe = 0; const schritt = Math.max(1, p.length >> 5);
+    for (let i = 1; i < p.length; i += schritt) { const [a, b] = [p[i - 1], p[i]], f = F.B((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); summe += Math.sign(f[0] * (b[0] - a[0]) + f[1] * (b[1] - a[1])); }
+    return summe < 0 ? p.reverse() : p;
+  });
+}
+
+/* ---- Höhenlinien (Marching Squares) ---- */
+function raster(f, B, H, h) {
+  const x0 = -B / 2 - h * 1.37, y0 = -H / 2 - h * 1.37, nx = Math.ceil(B / h) + 4, ny = Math.ceil(H / h) + 4, W = new Float64Array(nx * ny);
+  let min = Infinity, max = -Infinity;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const v = f(x0 + i * h, y0 + j * h); W[j * nx + i] = v; if (v < min) min = v; if (v > max) max = v; }
+  return { W, nx, ny, x0, y0, h, min, max };
+}
+function konturen({ W, nx, ny, x0, y0, h }, stufen) {
+  const linien = [];
+  for (const c of stufen) {
+    const P = new Map(), N = new Map();
+    const ecke = (i, j, senkrecht) => {
+      const id = 2 * (j * nx + i) + senkrecht;
+      if (!P.has(id)) { const a = W[j * nx + i], b = senkrecht ? W[(j + 1) * nx + i] : W[j * nx + i + 1], t = (c - a) / (b - a); P.set(id, senkrecht ? [x0 + i * h, y0 + (j + t) * h] : [x0 + (i + t) * h, y0 + j * h]); N.set(id, []); }
+      return id;
+    };
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const o = j * nx + i, a = W[o] > c, b = W[o + 1] > c, d = W[o + nx] > c, e = W[o + nx + 1] > c;
+      if (a === b && b === d && d === e) continue;
+      const r = []; if (a !== b) r.push(ecke(i, j, 0)); if (b !== e) r.push(ecke(i + 1, j, 1)); if (d !== e) r.push(ecke(i, j + 1, 0)); if (a !== d) r.push(ecke(i, j, 1));
+      if (r.length === 4) { const mitte = (W[o] + W[o + 1] + W[o + nx] + W[o + nx + 1]) / 4 > c; if (mitte === a) r.splice(0, 4, r[0], r[1], r[2], r[3]); else r.splice(0, 4, r[0], r[3], r[1], r[2]); }
+      for (let k = 0; k < r.length; k += 2) { N.get(r[k]).push(r[k + 1]); N.get(r[k + 1]).push(r[k]); }
+    }
+    const weg = new Set();
+    const lauf = id => { const p = []; let v = null; while (id !== undefined && !weg.has(id)) { weg.add(id); p.push(P.get(id)); const w = N.get(id).find(k => k !== v && !weg.has(k)); v = id; id = w; } return p; };
+    for (const [id, n] of N) if (n.length === 1 && !weg.has(id)) linien.push(lauf(id));
+    for (const id of N.keys()) if (!weg.has(id)) { const p = lauf(id); if (p.length > 2) { p.push(p[0]); linien.push(p); } }
+  }
+  return linien;
+}
+
+/* Linienzug am Bildrand abschneiden. Ergebnis: Stücke mit Angabe, ob sie am Rand beginnen oder enden */
+function zuschneiden(p, B, H) {
+  const X = B / 2, Y = H / 2, teile = []; let t = null;
+  const drin = q => Math.abs(q[0]) <= X && Math.abs(q[1]) <= Y;
+  if (drin(p[0])) t = { p: [p[0]], von: false };
+  for (let i = 1; i < p.length; i++) {
+    const a = p[i - 1], b = p[i]; let u = 0, o = 1;
+    for (const [k, g] of [[0, X], [1, Y]]) { const d = b[k] - a[k]; if (!d) { if (Math.abs(a[k]) > g) o = -1; continue; } const s = (-g - a[k]) / d, r = (g - a[k]) / d; u = Math.max(u, Math.min(s, r)); o = Math.min(o, Math.max(s, r)); }
+    if (u >= o) { if (t) { teile.push({ ...t, bis: true }); t = null; } continue; }
+    const m = q => [a[0] + q * (b[0] - a[0]), a[1] + q * (b[1] - a[1])];
+    if (!t) t = { p: [m(u)], von: true };
+    t.p.push(o < 1 ? m(o) : b);
+    if (o < 1) { teile.push({ ...t, bis: true }); t = null; }
+  }
+  if (t && t.p.length > 1) teile.push({ ...t, bis: false });
+  return teile;
+}
+function laenge(p) { let l = 0; for (let i = 1; i < p.length; i++) l += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return l; }
+/* Punkt und Richtung nach der Weglänge s */
+function stelle(p, s) {
+  for (let i = 1; i < p.length; i++) {
+    const dx = p[i][0] - p[i - 1][0], dy = p[i][1] - p[i - 1][1], l = Math.hypot(dx, dy);
+    if (s <= l && l) return { x: p[i - 1][0] + s / l * dx, y: p[i - 1][1] + s / l * dy, w: Math.atan2(dy, dx) };
+    s -= l;
+  }
+  return null;
+}
+</script>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const GRUPPEN = {
+  'Elektrisches Feld': {
+    'Eine Ladung': { art: 'E', koerper: [{ x: 0, y: 0, q: 1 }] },
+    'Plus und Minus': { art: 'E', koerper: [{ x: -2.5, y: 0, q: 1 }, { x: 2.5, y: 0, q: -1 }] },
+    'Zwei gleiche Ladungen': { art: 'E', koerper: [{ x: -2.5, y: 0, q: 1 }, { x: 2.5, y: 0, q: 1 }] },
+    'Plattenkondensator': { art: 'C', koerper: [] }
+  },
+  'Gravitationsfeld': {
+    'Eine Masse': { art: 'G', koerper: [{ x: 0, y: 0, q: 1 }] },
+    'Zwei Massen': { art: 'G', koerper: [{ x: -2.5, y: 0, q: 2 }, { x: 3, y: 0, q: 1 }] }
+  },
+  'Magnetfeld': {
+    'Stabmagnet': { art: 'B', koerper: [{ x: 0, y: 0, w: 0, l: 5, b: 1.4 }] },
+    'Zwei Magnete, Anziehung': { art: 'B', koerper: [{ x: -3.5, y: 0, w: 0, l: 4, b: 1.2 }, { x: 3.5, y: 0, w: 0, l: 4, b: 1.2 }] },
+    'Zwei Magnete, Abstoßung': { art: 'B', koerper: [{ x: -3.5, y: 0, w: 0, l: 4, b: 1.2 }, { x: 3.5, y: 0, w: 180, l: 4, b: 1.2 }] }
+  }
+};
+const VORLAGEN = Object.assign({}, ...Object.values(GRUPPEN));
+const ARTEN = {
+  E: { name: 'Ladung', mehrere: 'Ladungen', probe: 'Probeladung (positiv)', farbe: '#b3261e', linien: [4, 24, 12, 'Linien je Ladungseinheit'], hinweis: 'Das Bild ist ein Schnitt durch ein räumliches Feld. Wie im Schulbuch passt die Liniendichte deshalb nicht überall genau zur Feldstärke.' },
+  G: { name: 'Masse', mehrere: 'Massen', probe: 'Probemasse', farbe: '#2f7a4b', linien: [4, 24, 12, 'Linien je Masseneinheit'], hinweis: 'Das Bild ist ein Schnitt durch ein räumliches Feld. Wie im Schulbuch passt die Liniendichte deshalb nicht überall genau zur Feldstärke.' },
+  C: { mehrere: 'Kondensator', probe: 'Probeladung (positiv)', farbe: '#b3261e', linien: [3, 30, 11, 'Linien zwischen den Platten'], hinweis: 'Gerechnet für lange Platten, deren Querschnitt man sieht. Die Feldlinien treffen senkrecht auf das Metall.' },
+  B: { name: 'Magnet', mehrere: 'Magnete', probe: 'Probemonopol (Nordpol)', farbe: '#1c5a96', linien: [2, 16, 8, 'Linien im Magneten'], hinweis: 'Gerechnet für einen langen, gleichmäßig magnetisierten Stab, dessen Querschnitt man sieht. Alle Linien sind geschlossen, manche außerhalb des Bildes.' }
+};
+let Z, wahl = new Set(), nr = 0, speicher = {}, bereich = null;
+
+function laden(name) {
+  const v = VORLAGEN[name];
+  Z = { ...(Z || { pot: false, stufen: 5, sw: false, staerke: .5, pfeil: 1, ort: .5, B: 16, H: 10, maszstab: 1, rahmen: false, innen: true, raster: true, gitter: 'aus', gitterMit: false }),
+    name, art: v.art, n: ARTEN[v.art].linien[2], koerper: v.koerper.map(k => ({ ...k, id: 'k' + nr++ })),
+    probe: { an: false, x: v.art === 'C' ? 1 : 0, y: v.art === 'C' ? .5 : 2.5, id: 'probe' }, C: { L: 8, d: 3, rand: 5, ideal: false, senkrecht: false, um: false } };
+  wahl.clear();
+  for (const d of $('vorlagen').children) d.open = name in GRUPPEN[d.dataset.gruppe];
+  oberflaeche(); zeichnen();
+}
+
+/* ---- Bild ---- */
+const ladungen = () => Z.koerper.map(k => ({ x: k.x, y: k.y, q: Z.art === 'G' ? -k.q : k.q }));
+const zurWelt = ([x, y]) => { const p = Z.C.um ? -1 : 1; return Z.C.senkrecht ? [-y * p, x] : [x, y * p]; };
+const insLokale = (x, y) => { const p = Z.C.um ? -1 : 1; return Z.C.senkrecht ? [y, -x * p] : [x, y * p]; };
+function merken(name, schluessel, f) { const s = JSON.stringify(schluessel); if (speicher[name]?.s !== s) speicher[name] = { s, w: f() }; return speicher[name].w; }
+const kond = () => merken('kond', [Z.C.L, Z.C.d], () => kondensator(Z.C.L, Z.C.d));
+
+function linienBerechnen() {
+  const { art, n, B, H, C } = Z;
+  if (art === 'E' || art === 'G') return merken('linien', [art, n, B, H, ladungen()], () => punktLinien(ladungen(), n, B, H));
+  if (art === 'B') return merken('linien', [art, n, B, H, Z.koerper], () => magnetLinien(Z.koerper, n, B, H));
+  return merken('linien', [art, n, B, H, C], () => {
+    if (C.ideal) return Array.from({ length: n }, (_, i) => { const x = ((i + .5) / n - .5) * C.L; return [[x, C.d / 2], [x, -C.d / 2]].map(zurWelt); });
+    const [b, h] = C.senkrecht ? [H, B] : [B, H];
+    return kondensatorLinien(kond(), n, C.rand, b, h).map(p => p.map(zurWelt));
+  });
+}
+function potBerechnen() {
+  const { art, B, H, C, stufen } = Z;
+  if (!Z.pot || art === 'B') return [];
+  return merken('pot', [art, B, H, C, stufen, ladungen()], () => {
+    if (art === 'C') {
+      const w = Array.from({ length: stufen }, (_, i) => 2 * (i + 1) / (stufen + 1) - 1);
+      if (C.ideal) return w.map(v => [[-C.L / 2, v * C.d / 2], [C.L / 2, v * C.d / 2]].map(zurWelt));
+      const [b, h] = C.senkrecht ? [H, B] : [B, H];
+      return konturen(raster(kond().pot, b, h, .1), w.map(v => v + 1e-7)).map(p => p.map(zurWelt));
+    }
+    const K = ladungen(), w = [];
+    for (let i = 1; i <= stufen; i++) { const v = i / stufen / .6; w.push(v + 1e-6, -v - 1e-6); }
+    if (K.some(k => k.q > 0) && K.some(k => k.q < 0)) w.push(1e-7);
+    return konturen(raster((x, y) => punktPot(K, x, y), B, H, .07), w);
+  });
+}
+function kraft(x, y) {
+  if (Z.art === 'B') { const e = magnetfeld([{ l: 5, b: 1.4, w: 0, x: 0, y: 0 }]).B(2.5, 0)[0]; return magnetfeld(Z.koerper).B(x, y).map(v => v / e * 4); }
+  if (Z.art !== 'C') return punktFeld(ladungen(), x, y).map(v => v * 9);
+  const [u, v] = insLokale(x, y), C = Z.C; let f;
+  if (C.ideal) f = Math.abs(u) <= C.L / 2 && Math.abs(v) < C.d / 2 ? [0, -1] : [0, 0]; else f = kond().feld(u, v).map(k => k * C.d / 2);
+  return zurWelt(f.map(k => k * 1.5));
+}
+
+const z = v => +v.toFixed(3);
+const X = x => z(Z.B / 2 + x), Y = y => z(Z.H / 2 - y);
+const pfad = p => { let d = '', l = null; p.forEach((q, i) => { if (l && i < p.length - 1 && Math.hypot(q[0] - l[0], q[1] - l[1]) < .06) return; d += (l ? 'L' : 'M') + X(q[0]) + ' ' + Y(q[1]); l = q; }); return d; };
+
+function bildInhalt(export_) {
+  const F = Z.sw ? { linie: '#000', plus: '#fff', minus: '#bbb', masse: '#ccc', nord: '#d0d0d0', sued: '#f4f4f4', schrift: '#000', pot: '#777', kraft: '#000' }
+    : { linie: ARTEN[Z.art].farbe, plus: '#e5574f', minus: '#3f83c4', masse: '#a9b7c6', nord: '#ee8d86', sued: '#86c596', schrift: '#1b2433', pot: '#6b7f99', kraft: '#c65a10' };
+  const b = Z.staerke / 10, aus = [], tinte = '#1b2433';
+  aus.push(`<clipPath id="ausschnitt"><rect width="${Z.B}" height="${Z.H}"/></clipPath><rect width="${Z.B}" height="${Z.H}" fill="#fff"/><g clip-path="url(#ausschnitt)">`);
+  if (Z.gitter !== 'aus' && (!export_ || Z.gitterMit)) {
+    /* 0,5-cm-Raster, von der Bildmitte aus */
+    const gx = [], gy = []; for (let v = (Z.B / 2) % .5; v <= Z.B + 1e-9; v += .5) gx.push(z(v)); for (let v = (Z.H / 2) % .5; v <= Z.H + 1e-9; v += .5) gy.push(z(v));
+    aus.push(Z.gitter === 'punkte' ? `<path d="${gy.map(y => gx.map(x => `M${x} ${y}h.001`).join('')).join('')}" stroke="${Z.sw ? '#888' : '#8b9db5'}" stroke-width=".07" stroke-linecap="round"/>`
+      : `<path d="${gx.map(x => `M${x} 0V${Z.H}`).join('')}${gy.map(y => `M0 ${y}H${Z.B}`).join('')}" stroke="${Z.sw ? '#bbb' : '#c9d6e4'}" stroke-width=".02"/>`);
+  }
+  const pot = potBerechnen().flatMap(p => zuschneiden(p, Z.B, Z.H)).map(t => pfad(t.p)).join('');
+  if (pot) aus.push(`<path d="${pot}" fill="none" stroke="${F.pot}" stroke-width="${z(b * .7)}" stroke-dasharray=".18 .12"/>`);
+
+  let d = '', pf = '';
+  const pfeil = (p, s, eng = 9) => { const o = stelle(p, s); if (!o) return; const g = Math.min(.17 * Z.pfeil * (1 + b * 4), eng), c = Math.cos(o.w), n = Math.sin(o.w), P = (u, v) => X(o.x + u * c - v * n) + ' ' + Y(o.y + u * n + v * c); pf += `M${P(g, 0)}L${P(-g, g * .72)}L${P(-g * .6, 0)}L${P(-g, -g * .72)}Z`; };
+  for (const l of linienBerechnen()) for (const t of zuschneiden(l, Z.B, Z.H)) {
+    if (t.von && t.bis && laenge(t.p) < .3) continue;
+    d += pfad(t.p);
+    let stuecke = [t];
+    if (Z.art === 'B') { /* innen und außen getrennt mit Pfeilen versehen */
+      stuecke = []; let r = [t.p[0]], zu = Math.hypot(t.p[0][0] - t.p.at(-1)[0], t.p[0][1] - t.p.at(-1)[1]) < 1e-9, wo = Z.koerper.some(m => imMagnet(m, ...t.p[0]));
+      for (const q of t.p.slice(1)) { const jetzt = Z.koerper.some(m => imMagnet(m, ...q)); r.push(q); if (jetzt !== wo) { stuecke.push({ p: r, wo }); r = [q]; wo = jetzt; } }
+      stuecke.push({ p: r, wo });
+      if (zu && stuecke.length > 1) { const e = stuecke.pop(); stuecke[0] = { p: e.p.concat(stuecke[0].p), wo: e.wo }; }
+      else { stuecke[0].von = t.von; stuecke.at(-1).bis = t.bis; }
+    }
+    for (const s of stuecke) {
+      const L = laenge(s.p); if (L < .5 * Z.pfeil) continue;
+      let o = Z.ort * L; if (s.bis && !s.von) o = Math.min(o, 4 * Z.ort); else if (s.von && !s.bis) o = Math.max(o, L - 4 * (1 - Z.ort));
+      pfeil(s.p, o, s.wo ? .62 * Math.min(...Z.koerper.map(m => m.b)) / Z.n : 9);
+    }
+  }
+  const linien = `<path d="${d}" fill="none" stroke="${F.linie}" stroke-width="${z(b)}" stroke-linejoin="round" stroke-linecap="round"/><path d="${pf}" fill="${F.linie}"/>`;
+  const rand = `stroke="${tinte}" stroke-width=".05"`, hof = (x, y, t, g, f, h, art) => [`fill="${h}" stroke="${h}" stroke-width="${g * .22}" stroke-linejoin="round"`, `fill="${f}"`].map(a => `<text x="${x}" y="${y}" font-family="Arial, Helvetica, sans-serif" font-size="${g}" ${art} text-anchor="middle" pointer-events="none" ${a}>${t}</text>`).join('');
+  const greif = id => export_ ? '' : ` data-id="${id}" tabindex="0"`;
+  if (Z.art === 'B') {
+    const kasten = Z.koerper.map(m => {
+      const h = m.b / 2, l = m.l / 2;
+      return `<g transform="translate(${X(m.x)} ${Y(m.y)}) rotate(${-m.w})"${greif(m.id)}><rect x="${-l}" y="${-h}" width="${l}" height="${m.b}" fill="${F.sued}"/><rect y="${-h}" width="${l}" height="${m.b}" fill="${F.nord}"/><rect x="${-l}" y="${-h}" width="${m.l}" height="${m.b}" fill="none" ${wahl.has(m.id) && !export_ ? 'stroke="#c65a10" stroke-width=".1"' : rand}/></g>`;
+    }).join('');
+    const text = Z.koerper.map(m => { const w = m.w * Math.PI / 180, r = m.l / 2 - .5, g = Math.min(.75, m.b * .6); return [[1, 'N', F.nord], [-1, 'S', F.sued]].map(([v, t, f]) => hof(X(m.x + v * r * Math.cos(w)), z(Y(m.y + v * r * Math.sin(w)) + g * .36), t, g, F.schrift, f, 'font-weight="bold"')).join(''); }).join('');
+    aus.push(Z.innen ? kasten + `<g pointer-events="none">${linien}</g>` + text : linien + kasten + text);
+  } else aus.push(linien);
+  if (Z.art === 'C') {
+    const C = Z.C, dk = .25;
+    for (const v of [1, -1]) {
+      const e = [[-C.L / 2, v * C.d / 2], [C.L / 2, v * (C.d / 2 + dk)]].map(zurWelt), x = Math.min(e[0][0], e[1][0]), y = Math.max(e[0][1], e[1][1]);
+      aus.push(`<rect x="${X(x)}" y="${Y(y)}" width="${z(Math.abs(e[0][0] - e[1][0]))}" height="${z(Math.abs(e[0][1] - e[1][1]))}" fill="${v > 0 ? F.plus : F.minus}" ${rand}/>`);
+      const k = Math.max(3, Math.round(C.L / 1.1)); let s = '';
+      for (let i = 0; i < k; i++) { const [a, b] = zurWelt([((i + .5) / k - .5) * C.L, v * (C.d / 2 + dk / 2)]); s += `M${z(X(a) - .08)} ${Y(b)}h.16` + (v > 0 ? `M${X(a)} ${z(Y(b) - .08)}v.16` : ''); }
+      aus.push(`<path d="${s}" stroke="${Z.sw ? '#000' : '#fff'}" stroke-width=".045"/>`);
+    }
+  }
+  if (Z.art === 'E' || Z.art === 'G') for (const k of Z.koerper) {
+    const r = z(.26 + .05 * Math.abs(k.q)), f = Z.art === 'G' ? F.masse : k.q > 0 ? F.plus : F.minus, x = X(k.x), y = Y(k.y), s = z(r * .5);
+    aus.push(`<g${greif(k.id)}>${export_ ? '' : `<circle cx="${x}" cy="${y}" r=".7" fill="transparent"/>`}<circle cx="${x}" cy="${y}" r="${r}" fill="${f}" ${wahl.has(k.id) && !export_ ? 'stroke="#c65a10" stroke-width=".12"' : rand}/>` +
+      (Z.art === 'E' ? `<path d="M${z(x - s)} ${y}h${2 * s}${k.q > 0 ? `M${x} ${z(y - s)}v${2 * s}` : ''}" stroke="${Z.sw ? '#000' : '#fff'}" stroke-width=".08"/>` : '') + '</g>');
+  }
+  if (Z.probe.an) {
+    const p = Z.probe, f = kraft(p.x, p.y), l0 = Math.hypot(...f) * Z.maszstab, l = Math.min(l0, 5), x = X(p.x), y = Y(p.y);
+    if (l > .15) {
+      const c = f[0] / Math.hypot(...f), n = f[1] / Math.hypot(...f), P = (u, v) => X(p.x + u * c - v * n) + ' ' + Y(p.y + u * n + v * c), k = Math.min(.32, l * .6);
+      aus.push(`<path d="M${P(0, 0)}L${P(l - k * .8, 0)}" stroke="${F.kraft}" stroke-width=".09"/><path d="M${P(l, 0)}L${P(l - k, k * .42)}L${P(l - k, -k * .42)}Z" fill="${F.kraft}"/>`);
+      const tx = p.x + (l + .35) * c, ty = p.y + (l + .35) * n;
+      aus.push(hof(X(tx), z(Y(ty) + .18), 'F', .5, F.kraft, '#fff', 'font-style="italic"') + `<path d="M${z(X(tx) - .16)} ${z(Y(ty) - .27)}h.36m-.1 -.07l.1 .07l-.1 .07" fill="none" stroke="${F.kraft}" stroke-width=".035"/>`);
+    }
+    aus.push(`<g${greif('probe')}>${export_ ? '' : `<circle cx="${x}" cy="${y}" r=".6" fill="transparent"/>`}<circle cx="${x}" cy="${y}" r=".15" fill="${Z.sw ? '#fff' : '#ffb454'}" ${wahl.has('probe') && !export_ ? 'stroke="#c65a10" stroke-width=".1"' : rand}/></g>`);
+  }
+  aus.push('</g>');
+  if (Z.rahmen) aus.push(`<rect x=".025" y=".025" width="${z(Z.B - .05)}" height="${z(Z.H - .05)}" fill="none" stroke="${tinte}" stroke-width=".05"/>`);
+  if (bereich && !export_) { const [a, b, c, d] = bereich; aus.push(`<rect x="${X(Math.min(a, c))}" y="${Y(Math.max(b, d))}" width="${z(Math.abs(a - c))}" height="${z(Math.abs(b - d))}" fill="#c65a10" fill-opacity=".1" stroke="#c65a10" stroke-width=".04" stroke-dasharray=".15 .1"/>`); }
+  return aus.join('\n');
+}
+function randregler() {
+  const l = $('randregler'); if (!l) return;
+  const m = randMax(kond(), Z.n), i = l.querySelector('input'); i.max = m; i.value = Math.min(Z.C.rand, m); i.disabled = !m;
+  l.querySelector('output').textContent = Z.C.rand >= m ? m + ' (alle)' : Z.C.rand;
+}
+let geplant = false, still = false;
+function zeichnen() {
+  if (geplant) return; geplant = true;
+  requestAnimationFrame(() => { geplant = false; randregler(); const f = document.activeElement?.dataset?.id; $('bild').setAttribute('viewBox', `-.05 -.05 ${Z.B + .1} ${Z.H + .1}`); $('bild').innerHTML = bildInhalt(false); if (f) { still = true; $('bild').querySelector(`[data-id="${f}"]`)?.focus({ preventScroll: true }); still = false; } });
+}
+
+/* ---- Bedienfeld ---- */
+function regler(ziel, text, obj, feld, min, max, schritt, form = v => v, danach) {
+  const l = document.createElement('label'); l.className = 'regler';
+  l.innerHTML = `<span>${text}</span><output></output><input type="range" min="${min}" max="${max}" step="${schritt}">`;
+  const i = l.querySelector('input'), o = l.querySelector('output'), zeig = () => o.textContent = String(form(obj[feld])).replace('.', ',');
+  i.value = obj[feld]; zeig();
+  i.oninput = () => { obj[feld] = +i.value; danach?.(); zeig(); zeichnen(); };
+  ziel.append(l);
+}
+function haken(ziel, text, obj, feld, neu) {
+  const l = document.createElement('label'); l.className = 'haken'; l.innerHTML = '<input type="checkbox">'; l.append(text);
+  const i = l.firstChild; i.checked = obj[feld]; i.onchange = () => { obj[feld] = i.checked; if (neu) oberflaeche(); zeichnen(); }; ziel.append(l);
+}
+function knopf(ziel, text, f) { const b = document.createElement('button'); b.textContent = text; b.onclick = f; ziel.append(b); return b; }
+const cm = v => v + ' cm';
+
+function oberflaeche() {
+  const K = $('koerper'), D = $('darstellung'), E = $('erweitert'), A = ARTEN[Z.art];
+  if (!Z.probe.an) wahl.delete('probe');
+  K.innerHTML = D.innerHTML = E.innerHTML = '';
+  for (const b of $('vorlagen').querySelectorAll('button')) b.setAttribute('aria-pressed', b.textContent === Z.name);
+  K.innerHTML = `<h2>${A.mehrere}</h2>`;
+  if (Z.art === 'C') {
+    const C = Z.C;
+    regler(K, 'Plattenlänge', C, 'L', 2, 14, .5, cm); regler(K, 'Plattenabstand', C, 'd', 1, 7, .25, cm);
+    haken(K, 'Nur homogenes Feld (idealisiert)', C, 'ideal', true);
+    if (!C.ideal) { regler(K, 'Randfeld: Linien je Seite', C, 'rand', 0, 14, 1); K.lastChild.id = 'randregler'; }
+    haken(K, 'Platten senkrecht', C, 'senkrecht'); haken(K, 'Umpolen', C, 'um');
+  } else {
+    const r = document.createElement('div'); r.className = 'reihe'; K.append(r);
+    knopf(r, '+ ' + A.name + ' hinzufügen', () => {
+      const y = [3, -3, 1.5, -1.5, 0].find(y => !Z.koerper.some(k => Math.hypot(k.x, k.y - y) < 1)) ?? 4;
+      const k = Z.art === 'B' ? { x: 0, y, w: 0, l: 4, b: 1.2 } : { x: 0, y, q: 1 }; k.id = 'k' + nr++; Z.koerper.push(k); wahl = new Set([k.id]); oberflaeche(); zeichnen();
+    });
+    if (waehlbar().length > 1) knopf(r, 'Alle auswählen', () => { wahl = new Set(waehlbar().map(k => k.id)); oberflaeche(); zeichnen(); });
+    const G = Z.koerper.filter(k => wahl.has(k.id)), k = G[0], a = document.createElement('div'); K.append(a);
+    const aktionen = () => {
+      const s = document.createElement('div'); s.className = 'reihe'; a.append(s);
+      if (Z.art !== 'G') knopf(s, 'Umpolen', () => { for (const k of G) if (Z.art === 'B') k.w = (k.w + 180) % 360; else k.q = -k.q; oberflaeche(); zeichnen(); });
+      if (Z.koerper.length > G.length) knopf(s, 'Löschen', loeschen);
+    };
+    if (!k) { a.className = 'hinweis'; a.textContent = `Im Bild ziehen, um zu verschieben. Antippen, um ${Z.art === 'B' ? 'den Magneten zu drehen' : 'den Wert zu ändern'}. Mehrere auswählen: einen Rahmen auf freier Fläche aufziehen oder mit gedrückter Umschalttaste antippen.`; }
+    else if (wahl.size > 1) {
+      a.className = 'auswahl'; a.innerHTML = `<h2>${wahl.size} Elemente ausgewählt</h2>Ziehe eines davon, dann bewegen sich alle gemeinsam.`; aktionen();
+    } else {
+      a.className = 'auswahl'; a.innerHTML = `<h2>${Z.art === 'B' ? 'Ausgewählter Magnet' : 'Ausgewählte ' + A.name}</h2>`;
+      if (Z.art === 'B') { regler(a, 'Drehung', k, 'w', 0, 345, 15, v => v + '°'); regler(a, 'Länge', k, 'l', 1.5, 10, .5, cm); regler(a, 'Breite', k, 'b', .6, 4, .2, cm); }
+      else if (Z.art === 'G') regler(a, 'Masse', k, 'q', 1, 4, 1);
+      else { const h = { v: Math.abs(k.q) }; regler(a, 'Betrag der Ladung', h, 'v', 1, 4, 1, v => v, () => k.q = Math.sign(k.q) * h.v); }
+      aktionen();
+    }
+  }
+  const [min, max, , text] = A.linien; regler(D, text, Z, 'n', min, max, 1);
+  if (Z.art !== 'B') { haken(D, 'Äquipotentiallinien', Z, 'pot', true); if (Z.pot) regler(D, 'Anzahl der Stufen', Z, 'stufen', 1, 16, 1); }
+  else haken(D, 'Feldlinien im Magneten zeigen', Z, 'innen');
+  haken(D, A.probe, Z.probe, 'an', true);
+  if (Z.probe.an) regler(D, 'Länge des Kraftpfeils', Z, 'maszstab', .25, 4, .25, v => v + '-fach');
+  haken(D, 'Schwarz-weiß (zum Kopieren)', Z, 'sw');
+  const g = document.createElement('label'); g.className = 'wahl'; g.innerHTML = '<span>Raster (0,5 cm)</span><select><option value="aus">Aus</option><option value="punkte">Punkte</option><option value="linien">Linien</option></select>';
+  g.lastChild.value = Z.gitter; g.lastChild.onchange = e => { Z.gitter = e.target.value; oberflaeche(); zeichnen(); }; D.append(g);
+  if (Z.gitter !== 'aus') haken(D, 'Raster mit exportieren', Z, 'gitterMit');
+  regler(E, 'Liniendicke', Z, 'staerke', .2, 1.2, .1, v => v + ' mm'); regler(E, 'Pfeilgröße', Z, 'pfeil', .5, 2, .1, v => v + '-fach'); regler(E, 'Pfeilposition auf der Linie', Z, 'ort', .2, .8, .05, v => Math.round(v * 100) + ' %');
+  for (const [t, f, a, b] of [['Bildbreite', 'B', 8, 24], ['Bildhöhe', 'H', 5, 18]]) { regler(E, t, Z, f, a, b, 1, cm); E.lastChild.querySelector('input').onchange = hereinholen; }
+  haken(E, 'Rahmen um das Bild', Z, 'rahmen'); haken(E, 'Beim Ziehen auf 0,25 cm einrasten', Z, 'raster');
+  $('hinweis').textContent = A.hinweis;
+}
+function loeschen() {
+  const rest = Z.koerper.filter(k => !wahl.has(k.id)); if (!wahl.size || (Z.koerper.length && !rest.length)) return;
+  if (wahl.has('probe')) Z.probe.an = false;
+  Z.koerper = rest; wahl.clear(); oberflaeche(); zeichnen();
+}
+/* Nach dem Verkleinern des Bildes nichts unerreichbar außerhalb liegen lassen */
+function hereinholen() { for (const k of [...Z.koerper, Z.probe]) { k.x = Math.max(-Z.B / 2, Math.min(Z.B / 2, k.x)); k.y = Math.max(-Z.H / 2, Math.min(Z.H / 2, k.y)); } zeichnen(); }
+
+/* ---- Auswählen, Ziehen, Tastatur ---- */
+const waehlbar = () => Z.probe.an ? [...Z.koerper, Z.probe] : Z.koerper;
+const finde = id => id === 'probe' ? Z.probe : Z.koerper.find(k => k.id === id);
+/* k nach (x, y) bringen; ist k ausgewählt, wandert die ganze Auswahl mit gleichem Abstand mit */
+function setzen(k, x, y) {
+  const r = Z.raster ? .25 : .01, G = wahl.has(k.id) ? waehlbar().filter(o => wahl.has(o.id)) : [k];
+  const weg = (ziel, f, m) => { const d = Math.round(ziel / r) * r - k[f], w = G.map(o => o[f]); return Math.max(-m - Math.min(...w), Math.min(m - Math.max(...w), d)); };
+  const dx = weg(x, 'x', Z.B / 2), dy = weg(y, 'y', Z.H / 2);
+  if (Z.art !== 'B' && G.some(g => g !== Z.probe && Z.koerper.some(o => !G.includes(o) && Math.hypot(o.x - g.x - dx, o.y - g.y - dy) < .7))) return;
+  for (const o of G) { o.x = +(o.x + dx).toFixed(4); o.y = +(o.y + dy).toFixed(4); }
+  zeichnen();
+}
+let zug = null;
+const neuGewaehlt = () => { oberflaeche(); zeichnen(); };
+const ort = e => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform($('bild').getScreenCTM().inverse()); return [p.x - Z.B / 2, Z.H / 2 - p.y]; };
+$('bild').addEventListener('pointerdown', e => {
+  if (zug) return;
+  const id = e.target.closest?.('[data-id]')?.dataset.id, [x, y] = ort(e), mehr = e.shiftKey || e.ctrlKey || e.metaKey;
+  $('bild').setPointerCapture(e.pointerId);
+  if (!id) { zug = { von: [x, y], vorher: mehr ? [...wahl] : [] }; if (!mehr && wahl.size) { wahl.clear(); neuGewaehlt(); } return; }
+  const k = finde(id); zug = { k, dx: k.x - x, dy: k.y - y, start: [e.clientX, e.clientY] };
+  if (mehr) { wahl.has(id) ? wahl.delete(id) : wahl.add(id); if (!wahl.has(id)) zug.k = null; neuGewaehlt(); }
+  else if (!wahl.has(id)) { wahl = new Set([id]); neuGewaehlt(); }
+  else zug.einzeln = wahl.size > 1; /* Antippen ohne Ziehen wählt nur diesen Körper aus */
+});
+$('bild').addEventListener('pointermove', e => {
+  if (!zug) return; const [x, y] = ort(e);
+  if (zug.von) {
+    const [a, b] = zug.von; if (!bereich && Math.hypot(x - a, y - b) < .15) return;
+    bereich = [a, b, x, y];
+    wahl = new Set([...zug.vorher, ...waehlbar().filter(k => k.x >= Math.min(a, x) && k.x <= Math.max(a, x) && k.y >= Math.min(b, y) && k.y <= Math.max(b, y)).map(k => k.id)]); zeichnen();
+  } else if (zug.k) {
+    if (!zug.los && Math.hypot(e.clientX - zug.start[0], e.clientY - zug.start[1]) < 4) return;
+    zug.los = true; setzen(zug.k, x + zug.dx, y + zug.dy);
+  }
+});
+for (const t of ['pointerup', 'pointercancel']) $('bild').addEventListener(t, () => {
+  if (!zug) return; const v = zug; zug = null;
+  if (bereich) { bereich = null; neuGewaehlt(); } else if (v.einzeln && !v.los) { wahl = new Set([v.k.id]); neuGewaehlt(); }
+});
+$('bild').addEventListener('focusin', e => { const id = e.target.dataset?.id; if (still || zug || !id || wahl.has(id)) return; wahl = new Set([id]); neuGewaehlt(); });
+$('bild').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { wahl.clear(); neuGewaehlt(); return; }
+  const k = finde(e.target.dataset?.id); if (!k) return;
+  const r = { ArrowLeft: [-.25, 0], ArrowRight: [.25, 0], ArrowUp: [0, .25], ArrowDown: [0, -.25] }[e.key];
+  if (r) { e.preventDefault(); setzen(k, k.x + r[0], k.y + r[1]); } else if (e.key === 'Delete' || e.key === 'Backspace') loeschen();
+});
+
+/* ---- Export ---- */
+const melde = t => $('meldung').textContent = t;
+const svgText = () => `<svg xmlns="http://www.w3.org/2000/svg" width="${Z.B}cm" height="${Z.H}cm" viewBox="0 0 ${Z.B} ${Z.H}">\n${bildInhalt(true)}\n</svg>`;
+function speichern(blob, endung) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'feldlinien-' + Z.name.toLowerCase().replace(/[^a-zäöüß]+/g, '-') + endung; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); melde('Gespeichert: ' + a.download); }
+async function pngBlob() {
+  const i = new Image(), px = 300 / 2.54; i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgText()); await i.decode();
+  const c = document.createElement('canvas'); c.width = Math.round(Z.B * px); c.height = Math.round(Z.H * px); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+  return new Promise(f => c.toBlob(f, 'image/png'));
+}
+$('svg').onclick = () => speichern(new Blob([svgText()], { type: 'image/svg+xml' }), '.svg');
+$('png').onclick = async () => speichern(await pngBlob(), '.png');
+$('kopieren').onclick = async () => { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob() })]); melde('Bild kopiert. In Word mit Strg+V einfügen.'); } catch { melde('Kopieren hat dieser Browser nicht erlaubt. Speichere das Bild stattdessen als PNG.'); } };
+
+/* Hell oder dunkel: anfangs wie das System, danach wie zuletzt gewählt */
+let dunkel = matchMedia('(prefers-color-scheme: dark)').matches;
+try { const m = localStorage.getItem('feldlinien-thema'); if (m) dunkel = m === 'dunkel'; } catch {}
+function thema() { document.documentElement.classList.toggle('dunkel', dunkel); $('thema').textContent = dunkel ? 'Hell' : 'Dunkel'; $('thema').title = `Oberfläche auf ${dunkel ? 'hell' : 'dunkel'} umschalten`; }
+$('thema').onclick = () => { dunkel = !dunkel; thema(); try { localStorage.setItem('feldlinien-thema', dunkel ? 'dunkel' : 'hell'); } catch {} };
+thema();
+
+for (const g in GRUPPEN) {
+  const d = document.createElement('details'), i = document.createElement('div'); d.name = 'feld'; d.dataset.gruppe = g; d.innerHTML = `<summary>${g}</summary>`; d.append(i);
+  for (const n in GRUPPEN[g]) knopf(i, n, () => laden(n)); $('vorlagen').append(d);
+}
+laden('Plus und Minus');
+</script>
+</body>
+</html>
