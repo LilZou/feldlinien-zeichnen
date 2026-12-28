@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const html = readFileSync(new URL('../feldlinien.html', import.meta.url), 'utf8');
 const kern = html.match(/<script id="kern">([\s\S]*?)<\/script>/)[1];
-const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,hufMasse,zeichnungLesen,zeichnungSchreiben,raster,konturen,zuschneiden};')();
+const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,hufMasse,zeichnungLesen,zeichnungSchreiben,schleifePsi,bandPsi,ringfeld,ringLinien,imRing,raster,konturen,zuschneiden};')();
 const nah = (a, b, t) => assert.ok(Math.abs(a - b) < t, `${a} statt ${b}`);
 
 test('Feld der Strecke ist der negative Gradient des Potentials', () => {
@@ -108,4 +108,31 @@ test('Fremde oder beschädigte Dateien werden abgelehnt oder bereinigt', () => {
   for (const t of ['', 'hallo', '[]', 'null', '{"programm":"x"}', '{"programm":"feldlinien","version":2,"zeichnung":{}}', '{"programm":"feldlinien","version":1,"zeichnung":{"art":"toString"}}', '{"programm":"feldlinien","version":1,"zeichnung":{"art":"E"}}']) assert.throws(() => K.zeichnungLesen(t), /Zeichnung/);
   const z = K.zeichnungLesen(JSON.stringify({ programm: 'feldlinien', version: 1, zeichnung: { art: 'E', B: 1e9, n: '<b>', gitter: '"><script>', koerper: [{ x: 'a', y: 99, q: 0, id: '"><img>' }, null] } }));
   assert.equal(z.B, 24); assert.equal(z.n, 12); assert.equal(z.gitter, 'aus'); assert.deepEqual(z.koerper, [{ x: 0, y: 5, q: 1 }, { x: 0, y: 0, q: 1 }]);
+});
+
+const RING = { form: 'ring', x: 0, y: 0, D: 7, loch: 3, h: 1.6, um: false };
+test('Stromband: Fluss stimmt mit vielen einzelnen Schleifen überein', () => {
+  for (const [r, y] of [[1, 0], [3.4, .3], [3.5, 1.2], [5, -2], [.1, 3], [8, 8]]) {
+    let p = 0; const N = 20000, h = 1.6; for (let i = 0; i < N; i++) p += K.schleifePsi(3.5, r, y - ((i + .5) / N - .5) * h) * h / N;
+    nah(K.bandPsi(3.5, h, 0, r, y), p, 1e-3 * Math.abs(p) + 1e-6);
+  }
+});
+test('Ringmagnet: Feld auf der Achse wie nach der Formel für die Zylinderspule', () => {
+  const F = K.ringfeld([RING]), f = (a, z) => Math.PI * ((z + .8) / Math.hypot(a, z + .8) - (z - .8) / Math.hypot(a, z - .8));
+  for (const z of [0, .5, 1, 2, 4]) nah(F.B(0, z)[1], f(3.5, z) - f(1.5, z), 2e-3);
+  assert.ok(F.B(0, 0)[1] < 0); assert.ok(F.B(2.5, 0)[1] > 0); assert.ok(F.B(5, 0)[1] < 0);
+});
+test('Ringmagnet: Linien geschlossen oder bis zum Rand, richtige Richtung, spiegelbildlich', () => {
+  for (const M of [[RING], [{ ...RING, loch: 0 }], [RING, { ...RING, y: 3, um: true }]]) {
+    const L = K.ringLinien(M, 8, 16, 10), F = K.ringfeld(M); let zu = 0, links = 0, rechts = 0; assert.ok(L.length >= 8);
+    for (const p of L) {
+      const a = p[0], b = p.at(-1); let gut = 0;
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-9) zu++; else for (const q of [a, b]) assert.ok(Math.abs(q[0]) >= 8 || Math.abs(q[1]) >= 5, `offenes Ende ${q}`);
+      const t = Math.max(1, p.length >> 6); let alle = 0;
+      for (let i = 1; i < p.length; i += t) { const f = F.B((p[i][0] + p[i - 1][0]) / 2, (p[i][1] + p[i - 1][1]) / 2); alle++; if ((p[i][0] - p[i - 1][0]) * f[0] + (p[i][1] - p[i - 1][1]) * f[1] > 0) gut++; }
+      if (p.length > 9) assert.ok(gut / alle > .8, `Richtung ${gut}/${alle}`);
+      p[p.length >> 1][0] < 0 ? links++ : rechts++;
+    }
+    assert.ok(zu > 0); assert.equal(links, rechts);
+  }
 });
