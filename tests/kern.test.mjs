@@ -100,7 +100,7 @@ test('Hufeisen mit langen Schenkeln: Feld dazwischen fast homogen', () => {
   assert.ok(Math.max(...werte) / Math.min(...werte) < 1.35, `Schwankung ${Math.max(...werte) / Math.min(...werte)}`);
 });
 test('Zeichnung speichern und öffnen ergibt dasselbe', () => {
-  const Z = { art: 'B', name: 'Hufeisenmagnet', titel: 'Test', B: 12, H: 8, n: 6, koerper: [{ ...HUF, um: true, homogen: true, id: 'k1' }, { x: 1, y: 2, w: 15, l: 4, b: 1.2, id: 'k2' }], probe: { an: true, x: 2, y: 0, id: 'probe' }, C: { L: 8, d: 3, rand: 5, ideal: false, senkrecht: false, um: false }, pot: false, stufen: 5, sw: true, innen: false, rahmen: true, raster: true, gitter: 'punkte', gitterMit: true, staerke: .5, pfeil: 1, ort: .5, maszstab: 2 };
+  const Z = { art: 'B', name: 'Hufeisenmagnet', titel: 'Test', B: 12, H: 8, zoom: 2, mx: 1.5, my: -1, n: 6, koerper: [{ ...HUF, um: true, homogen: true, id: 'k1' }, { x: 1, y: 2, w: 15, l: 4, b: 1.2, id: 'k2' }], probe: { an: true, x: 2, y: 0, id: 'probe' }, C: { L: 8, d: 3, rand: 5, ideal: false, senkrecht: false, um: false }, pot: false, stufen: 5, sw: true, innen: false, rahmen: true, raster: true, gitter: 'punkte', gitterMit: true, staerke: .5, pfeil: 1, ort: .5, maszstab: 2 };
   const neu = K.zeichnungLesen(K.zeichnungSchreiben(Z));
   assert.deepEqual(neu, { ...Z, koerper: Z.koerper.map(({ id, ...k }) => k), probe: { an: true, x: 2, y: 0 } });
 });

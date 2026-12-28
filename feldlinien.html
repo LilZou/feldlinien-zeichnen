@@ -47,12 +47,14 @@ dialog h2 { margin:0 0 6px; font-size:18px; } dialog p { margin:0 0 14px; }
 details { margin-top:18px; } summary { cursor:pointer; font-weight:600; }
 .hinweis { margin:12px 0 0; font-size:13.5px; color:var(--leise); }
 .rechtliches { line-height:1.8; } .rechtliches a { color:inherit; margin-right:8px; }
-main { min-width:0; min-height:0; display:grid; place-items:center; padding:20px; }
+main { min-width:0; min-height:0; display:grid; grid-template-rows:minmax(0,1fr) auto; gap:12px; padding:20px; }
+.leiste { display:flex; gap:6px; align-items:center; justify-content:flex-end; } .leiste .hinweis { margin:0 auto 0 0; } #voll { min-width:68px; font-variant-numeric:tabular-nums; }
+.finger { display:none; } @media (pointer:coarse) { .maus { display:none; } .finger { display:inline; } }
 #bild { display:block; width:100%; height:100%; min-height:0; touch-action:none; }
 #bild [data-id] { cursor:grab; }
 #bild [data-id]:focus { outline:none; }
 #meldung { min-height:1.4em; margin:8px 0 0; font-size:14px; }
-@media (max-width:760px) { body { height:auto; grid-template-columns:1fr; } main { order:-1; height:58vw; min-height:260px; padding:8px; position:sticky; top:0; background:var(--flaeche); border-bottom:1px solid var(--rand); } aside { border:0; } }
+@media (max-width:760px) { body { height:auto; grid-template-columns:1fr; } main { order:-1; height:calc(58vw + 48px); min-height:300px; padding:8px; gap:8px; position:sticky; top:0; background:var(--flaeche); border-bottom:1px solid var(--rand); } aside { border:0; } .leiste .hinweis { display:none; } }
 </style>
 </head>
 <body>
@@ -75,7 +77,9 @@ main { min-width:0; min-height:0; display:grid; place-items:center; padding:20px
   <p class="hinweis" id="hinweis"></p>
   <p class="hinweis rechtliches">© 2026 Patrick Hetzel, <a href="https://github.com/LilZou/feldlinien-zeichnen">freie Software (GPL)</a><br><a href="https://maphinf.de">MaPhInf</a> <a href="https://maphinf.de/impressum.html">Impressum</a> <a href="https://maphinf.de/datenschutz.html">Datenschutz</a></p>
 </aside>
-<main><svg id="bild" xmlns="http://www.w3.org/2000/svg" aria-label="Feldlinienbild"></svg></main>
+<main><svg id="bild" xmlns="http://www.w3.org/2000/svg" aria-label="Feldlinienbild"></svg>
+  <div class="leiste"><p class="hinweis"><span class="maus">Mausrad: zoomen. Rechte Maustaste: verschieben.</span><span class="finger">Mit zwei Fingern zoomen und verschieben.</span></p>
+    <button id="kleiner" aria-label="Verkleinern">−</button><button id="voll" title="Zurück auf 100 %">100 %</button><button id="groesser" aria-label="Vergrößern">+</button><button id="autozoom" title="Alle Körper gut sichtbar ins Bild holen">Auto-Zoom</button></div></main>
 <dialog id="frage" aria-labelledby="fragetext">
   <h2 id="fragetext">Änderungen speichern?</h2>
   <p>Deine Zeichnung hat Änderungen, die noch nicht gespeichert sind.</p>
@@ -385,7 +389,8 @@ function zeichnungLesen(text) {
   if (roh.version > 1) throw new Error('Diese Zeichnung stammt aus einer neueren Version des Programms.');
   const q = roh.zeichnung, zahl = (v, min, max, sonst) => Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : sonst, ja = (v, sonst = false) => typeof v === 'boolean' ? v : sonst, text_ = v => typeof v === 'string' ? v.slice(0, 80) : '';
   if (!Object.hasOwn(LINIENZAHL, q.art)) throw new Error('Diese Zeichnung enthält ein unbekanntes Feld.');
-  const B = zahl(q.B, 8, 24, 16), H = zahl(q.H, 5, 18, 10), ort = k => ({ x: zahl(k?.x, -B / 2, B / 2, 0), y: zahl(k?.y, -H / 2, H / 2, 0) });
+  const B = zahl(q.B, 8, 24, 16), H = zahl(q.H, 5, 18, 10), zoom = zahl(q.zoom, .25, 5, 1), mx = zahl(q.mx, -B, B, 0), my = zahl(q.my, -H, H, 0);
+  const gx = Math.max(B / 2, Math.abs(mx) + B / 2 / zoom), gy = Math.max(H / 2, Math.abs(my) + H / 2 / zoom), ort = k => ({ x: zahl(k?.x, -gx, gx, 0), y: zahl(k?.y, -gy, gy, 0) });
   const koerper = q.art === 'C' ? [] : (Array.isArray(q.koerper) ? q.koerper : []).slice(0, 40).map(k => {
     if (q.art === 'G') return { ...ort(k), q: zahl(Math.round(k?.q), 1, 4, 1) };
     if (q.art === 'E') return { ...ort(k), q: zahl(Math.round(k?.q), -4, 4, 1) || 1 };
@@ -397,7 +402,7 @@ function zeichnungLesen(text) {
   if (q.art !== 'C' && !koerper.length) throw new Error('In dieser Zeichnung fehlen die Körper.');
   const C = q.C || {}, [min, max, n] = LINIENZAHL[q.art];
   return {
-    art: q.art, name: text_(q.name), titel: text_(q.titel), B, H, koerper, n: Math.round(zahl(q.n, min, max, n)),
+    art: q.art, name: text_(q.name), titel: text_(q.titel), B, H, zoom, mx, my, koerper, n: Math.round(zahl(q.n, min, max, n)),
     probe: { an: ja(q.probe?.an), ...ort(q.probe) },
     C: { L: zahl(C.L, 2, 14, 8), d: zahl(C.d, 1, 7, 3), rand: Math.round(zahl(C.rand, 0, 14, 5)), ideal: ja(C.ideal), senkrecht: ja(C.senkrecht), um: ja(C.um) },
     pot: ja(q.pot), stufen: Math.round(zahl(q.stufen, 1, 16, 5)), sw: ja(q.sw), innen: ja(q.innen, true), rahmen: ja(q.rahmen), raster: ja(q.raster, true),
@@ -480,7 +485,7 @@ let Z, wahl = new Set(), nr = 0, speicher = {}, bereich = null;
 function laden(name) {
   if (Z) festhalten();
   const v = VORLAGEN[name];
-  Z = { ...(Z || { pot: false, stufen: 5, sw: false, staerke: .5, pfeil: 1, ort: .5, B: 16, H: 10, maszstab: 1, rahmen: false, innen: true, raster: true, gitter: 'aus', gitterMit: false }), titel: '',
+  Z = { ...(Z || { pot: false, stufen: 5, sw: false, staerke: .5, pfeil: 1, ort: .5, B: 16, H: 10, maszstab: 1, rahmen: false, innen: true, raster: true, gitter: 'aus', gitterMit: false }), titel: '', zoom: 1, mx: 0, my: 0,
     name, art: v.art, n: ARTEN[v.art].linien[2], koerper: v.koerper.map(k => ({ ...k, id: 'k' + nr++ })),
     probe: { an: false, x: v.art === 'C' ? 1 : 0, y: v.art === 'C' ? .5 : 2.5, id: 'probe' }, C: { L: 8, d: 3, rand: 5, ideal: false, senkrecht: false, um: false } };
   if (v.probe) [Z.probe.x, Z.probe.y] = v.probe;
@@ -497,12 +502,20 @@ const insLokale = (x, y) => { const p = Z.C.um ? -1 : 1; return Z.C.senkrecht ? 
 function merken(name, schluessel, f) { const s = JSON.stringify(schluessel); if (speicher[name]?.s !== s) speicher[name] = { s, w: f() }; return speicher[name].w; }
 const kond = () => merken('kond', [Z.C.L, Z.C.d], () => kondensator(Z.C.L, Z.C.d));
 
+/* Gerechnet wird ein um null symmetrischer Bereich, der den sichtbaren Ausschnitt enthält. Seine Größe wächst in Stufen,
+   damit beim Verschieben nicht jedes Mal neu gerechnet wird. fein: Rasterweite, im Bild gemessen etwa gleich. */
+const randX = () => Math.max(Z.B / 2, Math.abs(Z.mx) + Z.B / 2 / Z.zoom), randY = () => Math.max(Z.H / 2, Math.abs(Z.my) + Z.H / 2 / Z.zoom);
+let zoomt = 0, griff = null;
+function gebiet(grund = .07) {
+  const q = v => 1.25 ** Math.ceil(Math.log(v) / Math.log(1.25) - 1e-9), B = Z.B * q(1 / Z.zoom + 2 * Math.abs(Z.mx) / Z.B), H = Z.H * q(1 / Z.zoom + 2 * Math.abs(Z.my) / Z.H);
+  return { B, H, fein: grund * Math.max(1 / q(Z.zoom), Math.sqrt(B * H / Z.B / Z.H / 2.5)) };
+}
 function linienBerechnen() {
-  const { art, n, B, H, C } = Z;
+  const { art, n, C } = Z, { B, H, fein } = gebiet(zug?.los || zoomt || griff ? .12 : .07);
   if (art === 'E' || art === 'G') return merken('linien', [art, n, B, H, ladungen()], () => punktLinien(ladungen(), n, B, H));
-  if (art === 'B') return merken('linien', [art, n, B, H, Z.koerper, !!zug?.los], () => magnetLinien(Z.koerper, n, B, H, zug?.los ? .12 : .07));
-  if (art === 'R') return merken('linien', [art, n, B, H, Z.koerper, !!zug?.los], () => ringLinien(Z.koerper, n, B, H, zug?.los ? .12 : .07));
-  if (art === 'S') return merken('linien', [art, n, B, H, Z.koerper, !!zug?.los], () => spulenLinien(Z.koerper, n, B, H, zug?.los ? .12 : .07));
+  if (art === 'B') return merken('linien', [art, n, B, H, Z.koerper, fein], () => magnetLinien(Z.koerper, n, B, H, fein));
+  if (art === 'R') return merken('linien', [art, n, B, H, Z.koerper, fein], () => ringLinien(Z.koerper, n, B, H, fein));
+  if (art === 'S') return merken('linien', [art, n, B, H, Z.koerper, fein], () => spulenLinien(Z.koerper, n, B, H, fein));
   return merken('linien', [art, n, B, H, C], () => {
     if (C.ideal) return Array.from({ length: n }, (_, i) => { const x = ((i + .5) / n - .5) * C.L; return [[x, C.d / 2], [x, -C.d / 2]].map(zurWelt); });
     const [b, h] = C.senkrecht ? [H, B] : [B, H];
@@ -510,19 +523,19 @@ function linienBerechnen() {
   });
 }
 function potBerechnen() {
-  const { art, B, H, C, stufen } = Z;
+  const { art, C, stufen } = Z, { B, H, fein } = gebiet();
   if (!Z.pot || magnetisch() || Z.art === 'S') return [];
-  return merken('pot', [art, B, H, C, stufen, ladungen()], () => {
+  return merken('pot', [art, B, H, fein, C, stufen, ladungen()], () => {
     if (art === 'C') {
       const w = Array.from({ length: stufen }, (_, i) => 2 * (i + 1) / (stufen + 1) - 1);
       if (C.ideal) return w.map(v => [[-C.L / 2, v * C.d / 2], [C.L / 2, v * C.d / 2]].map(zurWelt));
       const [b, h] = C.senkrecht ? [H, B] : [B, H];
-      return konturen(raster(kond().pot, b, h, .1), w.map(v => v + 1e-7)).map(p => p.map(zurWelt));
+      return konturen(raster(kond().pot, b, h, fein / .7), w.map(v => v + 1e-7)).map(p => p.map(zurWelt));
     }
     const K = ladungen(), w = [];
     for (let i = 1; i <= stufen; i++) { const v = i / stufen / .6; w.push(v + 1e-6, -v - 1e-6); }
     if (K.some(k => k.q > 0) && K.some(k => k.q < 0)) w.push(1e-7);
-    return konturen(raster((x, y) => punktPot(K, x, y), B, H, .07), w);
+    return konturen(raster((x, y) => punktPot(K, x, y), B, H, fein), w);
   });
 }
 function kraft(x, y) {
@@ -536,13 +549,15 @@ function kraft(x, y) {
 }
 
 const z = v => +v.toFixed(3);
-const X = x => z(Z.B / 2 + x), Y = y => z(Z.H / 2 - y);
-const pfad = p => { let d = '', l = null; p.forEach((q, i) => { if (l && i < p.length - 1 && Math.hypot(q[0] - l[0], q[1] - l[1]) < .06) return; d += (l ? 'L' : 'M') + X(q[0]) + ' ' + Y(q[1]); l = q; }); return d; };
+/* Weltkoordinaten -> Bild (X, Y); Bildkoordinaten von der Bildmitte aus -> Bild (XB, YB) */
+const X = x => z(Z.B / 2 + (x - Z.mx) * Z.zoom), Y = y => z(Z.H / 2 - (y - Z.my) * Z.zoom), XB = x => z(Z.B / 2 + x), YB = y => z(Z.H / 2 - y);
+const insBild = p => p.map(([x, y]) => [(x - Z.mx) * Z.zoom, (y - Z.my) * Z.zoom]), ausBild = ([x, y]) => [x / Z.zoom + Z.mx, y / Z.zoom + Z.my];
+const pfad = p => { let d = '', l = null; p.forEach((q, i) => { if (l && i < p.length - 1 && Math.hypot(q[0] - l[0], q[1] - l[1]) < .06) return; d += (l ? 'L' : 'M') + XB(q[0]) + ' ' + YB(q[1]); l = q; }); return d; };
 
 function bildInhalt(export_) {
   const F = Z.sw ? { linie: '#000', plus: '#fff', minus: '#bbb', masse: '#ccc', nord: '#d0d0d0', sued: '#f4f4f4', schrift: '#000', pot: '#777', kraft: '#000' }
     : { linie: ARTEN[Z.art].farbe, plus: '#e5574f', minus: '#3f83c4', masse: '#a9b7c6', nord: '#ee8d86', sued: '#86c596', schrift: '#1b2433', pot: '#6b7f99', kraft: '#c65a10' };
-  const b = Z.staerke / 10, aus = [], tinte = '#1b2433';
+  const b = Z.staerke / 10, aus = [], tinte = '#1b2433', s = Z.zoom, sk = s < 1 ? Math.sqrt(s) : s; /* sk: Ladungen und Leiter schrumpfen langsamer, damit man sie noch trifft */
   aus.push(`<clipPath id="ausschnitt"><rect width="${Z.B}" height="${Z.H}"/></clipPath><rect width="${Z.B}" height="${Z.H}" fill="#fff"/><g clip-path="url(#ausschnitt)">`);
   if (Z.gitter !== 'aus' && (!export_ || Z.gitterMit)) {
     /* 0,5-cm-Raster, von der Bildmitte aus */
@@ -550,16 +565,16 @@ function bildInhalt(export_) {
     aus.push(Z.gitter === 'punkte' ? `<path d="${gy.map(y => gx.map(x => `M${x} ${y}h.001`).join('')).join('')}" stroke="${Z.sw ? '#888' : '#8b9db5'}" stroke-width=".07" stroke-linecap="round"/>`
       : `<path d="${gx.map(x => `M${x} 0V${Z.H}`).join('')}${gy.map(y => `M0 ${y}H${Z.B}`).join('')}" stroke="${Z.sw ? '#bbb' : '#c9d6e4'}" stroke-width=".02"/>`);
   }
-  const pot = potBerechnen().flatMap(p => zuschneiden(p, Z.B, Z.H)).map(t => pfad(t.p)).join('');
+  const pot = potBerechnen().flatMap(p => zuschneiden(insBild(p), Z.B, Z.H)).map(t => pfad(t.p)).join('');
   if (pot) aus.push(`<path d="${pot}" fill="none" stroke="${F.pot}" stroke-width="${z(b * .7)}" stroke-dasharray=".18 .12"/>`);
 
   let d = '', pf = '';
-  const pfeil = (p, s, eng = 9) => { const o = stelle(p, s); if (!o) return; const g = Math.min(.17 * Z.pfeil * (1 + b * 4), eng), c = Math.cos(o.w), n = Math.sin(o.w), P = (u, v) => X(o.x + u * c - v * n) + ' ' + Y(o.y + u * n + v * c); pf += `M${P(g, 0)}L${P(-g, g * .72)}L${P(-g * .6, 0)}L${P(-g, -g * .72)}Z`; };
-  for (const l of linienBerechnen()) for (const t of zuschneiden(l, Z.B, Z.H)) {
+  const pfeil = (p, s, eng = 9) => { const o = stelle(p, s); if (!o) return; const g = Math.min(.17 * Z.pfeil * (1 + b * 4), eng), c = Math.cos(o.w), n = Math.sin(o.w), P = (u, v) => XB(o.x + u * c - v * n) + ' ' + YB(o.y + u * n + v * c); pf += `M${P(g, 0)}L${P(-g, g * .72)}L${P(-g * .6, 0)}L${P(-g, -g * .72)}Z`; };
+  for (const l of linienBerechnen()) for (const t of zuschneiden(insBild(l), Z.B, Z.H)) {
     if (t.von && t.bis && laenge(t.p) < .3) continue;
     d += pfad(t.p);
     let stuecke = [t];
-    if (magnetisch() || Z.art === 'S') { const drin = Z.art === 'S' ? q => imSpulenraum(...q) : q => Z.koerper.some(m => imKoerper(m, ...q)); /* innen und außen getrennt mit Pfeilen versehen */
+    if (magnetisch() || Z.art === 'S') { const drin = q => { const w = ausBild(q); return Z.art === 'S' ? imSpulenraum(...w) : Z.koerper.some(m => imKoerper(m, ...w)); }; /* innen und außen getrennt mit Pfeilen versehen */
       stuecke = []; let r = [t.p[0]], zu = Math.hypot(t.p[0][0] - t.p.at(-1)[0], t.p[0][1] - t.p.at(-1)[1]) < 1e-9, wo = drin(t.p[0]);
       for (const q of t.p.slice(1)) { const jetzt = drin(q); r.push(q); if (jetzt !== wo) { stuecke.push({ p: r, wo }); r = [q]; wo = jetzt; } }
       stuecke.push({ p: r, wo });
@@ -569,7 +584,7 @@ function bildInhalt(export_) {
     for (const s of stuecke) {
       const L = laenge(s.p); if (L < .5 * Z.pfeil) continue;
       let o = Z.ort * L; if (s.bis && !s.von) o = Math.min(o, 4 * Z.ort); else if (s.von && !s.bis) o = Math.max(o, L - 4 * (1 - Z.ort));
-      pfeil(s.p, o, s.wo && Z.art !== 'S' ? (Z.art === 'R' ? .45 : .62) * Math.min(...Z.koerper.map(dicke)) / Z.n : 9);
+      pfeil(s.p, o, s.wo && Z.art !== 'S' ? (Z.art === 'R' ? .45 : .62) * Z.zoom * Math.min(...Z.koerper.map(dicke)) / Z.n : 9);
     }
   }
   const linien = `<path d="${d}" fill="none" stroke="${F.linie}" stroke-width="${z(b)}" stroke-linejoin="round" stroke-linecap="round"/><path d="${pf}" fill="${F.linie}"/>`;
@@ -579,13 +594,13 @@ function bildInhalt(export_) {
   if (magnetisch()) {
     const kasten = Z.koerper.map(m => {
       if (m.form === 'ring') {
-        const { ra, ri, h } = ringMasse(m), b = z(ra - ri), o = Y(m.y + h / 2), v = Y(m.y), k = wahl.has(m.id) && !export_ ? 'stroke="#c65a10" stroke-width=".1"' : rand, seiten = ri > 0 ? [-ra, ri] : [-ra];
-        const breit = ri > 0 ? b : z(2 * ra);
+        const { ra, ri, h } = ringMasse(m), b = z((ra - ri) * s), o = Y(m.y + h / 2), v = Y(m.y), k = wahl.has(m.id) && !export_ ? 'stroke="#c65a10" stroke-width=".1"' : rand, seiten = ri > 0 ? [-ra, ri] : [-ra];
+        const breit = ri > 0 ? b : z(2 * ra * s);
         /* dünne Linien: Kanten des Rings hinter dem Loch */
-        return `<g${greif(m.id)}>` + (ri > 0 ? `<path d="M${X(-ri)} ${o}H${X(ri)}M${X(-ri)} ${z(o + h)}H${X(ri)}" stroke="${Z.sw ? '#999' : '#a9b7c6'}" stroke-width=".03"/>` : '') +
-          seiten.map(x => `<rect x="${X(x)}" y="${o}" width="${breit}" height="${z(h / 2)}" fill="${m.um ? F.sued : F.nord}"/><rect x="${X(x)}" y="${v}" width="${breit}" height="${z(h / 2)}" fill="${m.um ? F.nord : F.sued}"/><rect x="${X(x)}" y="${o}" width="${breit}" height="${z(h)}" fill="none" ${k}/>`).join('') + '</g>';
+        return `<g${greif(m.id)}>` + (ri > 0 ? `<path d="M${X(-ri)} ${o}H${X(ri)}M${X(-ri)} ${z(o + h * s)}H${X(ri)}" stroke="${Z.sw ? '#999' : '#a9b7c6'}" stroke-width=".03"/>` : '') +
+          seiten.map(x => `<rect x="${X(x)}" y="${o}" width="${breit}" height="${z(h * s / 2)}" fill="${m.um ? F.sued : F.nord}"/><rect x="${X(x)}" y="${v}" width="${breit}" height="${z(h * s / 2)}" fill="${m.um ? F.nord : F.sued}"/><rect x="${X(x)}" y="${o}" width="${breit}" height="${z(h * s)}" fill="none" ${k}/>`).join('') + '</g>';
       }
-      const kontur = wahl.has(m.id) && !export_ ? 'stroke="#c65a10" stroke-width=".1"' : rand, auf = `<g transform="translate(${X(m.x)} ${Y(m.y)}) rotate(${-m.w})"${greif(m.id)}>`;
+      const kontur = wahl.has(m.id) && !export_ ? `stroke="#c65a10" stroke-width="${z(.1 / s)}"` : `stroke="${tinte}" stroke-width="${z(.05 / s)}"`, auf = `<g transform="translate(${X(m.x)} ${Y(m.y)}) rotate(${-m.w})${s === 1 ? '' : ` scale(${z(s)})`}"${greif(m.id)}>`;
       if (m.form === 'huf') {
         /* v = -1: oberer Schenkel mit halbem Bogen, v = 1: unterer */
         const { ra, ri, ende, mitte } = hufMasse(m), p = [ra, ri, ende, mitte, mitte - ra, mitte - ri].map(z), halb = v => `M${p[2]} ${v * p[0]}H${p[3]}A${p[0]} ${p[0]} 0 0 ${v < 0 ? 0 : 1} ${p[4]} 0H${p[5]}A${p[1]} ${p[1]} 0 0 ${v < 0 ? 1 : 0} ${p[3]} ${v * p[1]}H${p[2]}Z`;
@@ -597,10 +612,10 @@ function bildInhalt(export_) {
     }).join('');
     const text = Z.koerper.map(m => {
       if (m.form === 'ring') {
-        const { ra, ri, h } = ringMasse(m), g = z(Math.min(.6, h * .31, (ra - ri) * .6)), o = m.um ? -1 : 1;
+        const { ra, ri, h } = ringMasse(m), g = z(Math.min(.6, h * .31, (ra - ri) * .6) * s), o = m.um ? -1 : 1;
         return (ri > 0 ? [-1, 1] : [0]).flatMap(q => [[1, 'N', F.nord], [-1, 'S', F.sued]].map(([v, t, f]) => hof(X(q * (ra + ri) / 2), z(Y(m.y + v * o * h / 4) + g * .36), t, g, F.schrift, f, 'font-weight="bold"'))).join('');
       }
-      const w = m.w * Math.PI / 180, g = Math.min(.75, dicke(m) * .6), h = m.form === 'huf' && hufMasse(m), o = m.um ? -1 : 1;
+      const w = m.w * Math.PI / 180, g = Math.min(.75, dicke(m) * .6) * s, h = m.form === 'huf' && hufMasse(m), o = m.um ? -1 : 1;
       return [[1, 'N', F.nord], [-1, 'S', F.sued]].map(([v, t, f]) => {
         const [a, b] = h ? [h.ende - .5, v * o * h.rm] : [v * (m.l / 2 - .5), 0];
         return hof(X(m.x + a * Math.cos(w) - b * Math.sin(w)), z(Y(m.y + a * Math.sin(w) + b * Math.cos(w)) + g * .36), t, g, F.schrift, f, 'font-weight="bold"');
@@ -609,13 +624,13 @@ function bildInhalt(export_) {
     aus.push(Z.innen ? kasten + `<g pointer-events="none">${linien}</g>` + text : linien + kasten + text);
   } else if (Z.art === 'S') {
     /* hinten: dünne Kanten der Spule; vorn: die beiden Leiterquerschnitte mit Stromrichtung */
-    const k = Z.koerper, w = DRAHT;
-    aus.push(k.map(m => `<path d="M${X(m.x - w)} ${Y(m.R)}V${Y(-m.R)}M${X(m.x + w)} ${Y(m.R)}V${Y(-m.R)}" stroke="${Z.sw ? '#999' : '#a9b7c6'}" stroke-width=".03"/>`).join(''), `<g pointer-events="none">${linien}</g>`);
+    const k = Z.koerper, w = z(DRAHT * sk);
+    aus.push(k.map(m => `<path d="M${z(X(m.x) - w)} ${Y(m.R)}V${Y(-m.R)}M${z(X(m.x) + w)} ${Y(m.R)}V${Y(-m.R)}" stroke="${Z.sw ? '#999' : '#a9b7c6'}" stroke-width=".03"/>`).join(''), `<g pointer-events="none">${linien}</g>`);
     for (const m of k) {
       const kontur = wahl.has(m.id) && !export_ ? 'stroke="#c65a10" stroke-width=".1"' : rand, e = z(w * .6);
-      aus.push(`<g${greif(m.id)}>${export_ ? '' : `<rect x="${X(m.x - w)}" y="${Y(m.R)}" width="${2 * w}" height="${z(2 * m.R)}" fill="transparent"/>`}` + [1, -1].map(v => {
+      aus.push(`<g${greif(m.id)}>${export_ ? '' : `<rect x="${z(X(m.x) - w)}" y="${Y(m.R)}" width="${2 * w}" height="${z(2 * m.R * s)}" fill="transparent"/>`}` + [1, -1].map(v => {
         const x = X(m.x), y = Y(v * m.R), raus = (v > 0) !== m.um;
-        return `<circle cx="${x}" cy="${y}" r="${w}" fill="${Z.sw ? '#fff' : '#f2c17d'}" ${kontur}/>` + (raus ? `<circle cx="${x}" cy="${y}" r=".08" fill="${tinte}"/>` : `<path d="M${z(x - e)} ${z(y - e)}l${2 * e} ${2 * e}m0 ${-2 * e}l${-2 * e} ${2 * e}" stroke="${tinte}" stroke-width=".05"/>`);
+        return `<circle cx="${x}" cy="${y}" r="${w}" fill="${Z.sw ? '#fff' : '#f2c17d'}" ${kontur}/>` + (raus ? `<circle cx="${x}" cy="${y}" r="${z(.08 * sk)}" fill="${tinte}"/>` : `<path d="M${z(x - e)} ${z(y - e)}l${2 * e} ${2 * e}m0 ${-2 * e}l${-2 * e} ${2 * e}" stroke="${tinte}" stroke-width=".05"/>`);
       }).join('') + '</g>');
     }
   } else aus.push(linien);
@@ -623,30 +638,30 @@ function bildInhalt(export_) {
     const C = Z.C, dk = .25;
     for (const v of [1, -1]) {
       const e = [[-C.L / 2, v * C.d / 2], [C.L / 2, v * (C.d / 2 + dk)]].map(zurWelt), x = Math.min(e[0][0], e[1][0]), y = Math.max(e[0][1], e[1][1]);
-      aus.push(`<rect x="${X(x)}" y="${Y(y)}" width="${z(Math.abs(e[0][0] - e[1][0]))}" height="${z(Math.abs(e[0][1] - e[1][1]))}" fill="${v > 0 ? F.plus : F.minus}" ${rand}/>`);
-      const k = Math.max(3, Math.round(C.L / 1.1)); let s = '';
-      for (let i = 0; i < k; i++) { const [a, b] = zurWelt([((i + .5) / k - .5) * C.L, v * (C.d / 2 + dk / 2)]); s += `M${z(X(a) - .08)} ${Y(b)}h.16` + (v > 0 ? `M${X(a)} ${z(Y(b) - .08)}v.16` : ''); }
-      aus.push(`<path d="${s}" stroke="${Z.sw ? '#000' : '#fff'}" stroke-width=".045"/>`);
+      aus.push(`<rect x="${X(x)}" y="${Y(y)}" width="${z(Math.abs(e[0][0] - e[1][0]) * s)}" height="${z(Math.abs(e[0][1] - e[1][1]) * s)}" fill="${v > 0 ? F.plus : F.minus}" ${rand}/>`);
+      const k = Math.max(3, Math.round(C.L / 1.1)); let t = '', g = .08 * s;
+      for (let i = 0; i < k; i++) { const [a, b] = zurWelt([((i + .5) / k - .5) * C.L, v * (C.d / 2 + dk / 2)]); t += `M${z(X(a) - g)} ${Y(b)}h${z(2 * g)}` + (v > 0 ? `M${X(a)} ${z(Y(b) - g)}v${z(2 * g)}` : ''); }
+      aus.push(`<path d="${t}" stroke="${Z.sw ? '#000' : '#fff'}" stroke-width="${z(.045 * s)}"/>`);
     }
   }
   if (Z.art === 'E' || Z.art === 'G') for (const k of Z.koerper) {
-    const r = z(.26 + .05 * Math.abs(k.q)), f = Z.art === 'G' ? F.masse : k.q > 0 ? F.plus : F.minus, x = X(k.x), y = Y(k.y), s = z(r * .5);
-    aus.push(`<g${greif(k.id)}>${export_ ? '' : `<circle cx="${x}" cy="${y}" r=".7" fill="transparent"/>`}<circle cx="${x}" cy="${y}" r="${r}" fill="${f}" ${wahl.has(k.id) && !export_ ? 'stroke="#c65a10" stroke-width=".12"' : rand}/>` +
-      (Z.art === 'E' ? `<path d="M${z(x - s)} ${y}h${2 * s}${k.q > 0 ? `M${x} ${z(y - s)}v${2 * s}` : ''}" stroke="${Z.sw ? '#000' : '#fff'}" stroke-width=".08"/>` : '') + '</g>');
+    const r = z((.26 + .05 * Math.abs(k.q)) * sk), f = Z.art === 'G' ? F.masse : k.q > 0 ? F.plus : F.minus, x = X(k.x), y = Y(k.y), e = z(r * .5);
+    aus.push(`<g${greif(k.id)}>${export_ ? '' : `<circle cx="${x}" cy="${y}" r="${z(.7 * sk)}" fill="transparent"/>`}<circle cx="${x}" cy="${y}" r="${r}" fill="${f}" ${wahl.has(k.id) && !export_ ? 'stroke="#c65a10" stroke-width=".12"' : rand}/>` +
+      (Z.art === 'E' ? `<path d="M${z(x - e)} ${y}h${z(2 * e)}${k.q > 0 ? `M${x} ${z(y - e)}v${z(2 * e)}` : ''}" stroke="${Z.sw ? '#000' : '#fff'}" stroke-width="${z(.08 * sk)}"/>` : '') + '</g>');
   }
   if (Z.probe.an) {
     const p = Z.probe, f = kraft(p.x, p.y), l0 = Math.hypot(...f) * Z.maszstab, l = Math.min(l0, 5), x = X(p.x), y = Y(p.y);
     if (l > .15) {
-      const c = f[0] / Math.hypot(...f), n = f[1] / Math.hypot(...f), P = (u, v) => X(p.x + u * c - v * n) + ' ' + Y(p.y + u * n + v * c), k = Math.min(.32, l * .6);
+      const c = f[0] / Math.hypot(...f), n = f[1] / Math.hypot(...f), P = (u, v) => z(x + u * c - v * n) + ' ' + z(y - u * n - v * c), k = Math.min(.32, l * .6);
       aus.push(`<path d="M${P(0, 0)}L${P(l - k * .8, 0)}" stroke="${F.kraft}" stroke-width=".09"/><path d="M${P(l, 0)}L${P(l - k, k * .42)}L${P(l - k, -k * .42)}Z" fill="${F.kraft}"/>`);
-      const tx = p.x + (l + .35) * c, ty = p.y + (l + .35) * n;
-      aus.push(hof(X(tx), z(Y(ty) + .18), 'F', .5, F.kraft, '#fff', 'font-style="italic"') + `<path d="M${z(X(tx) - .16)} ${z(Y(ty) - .27)}h.36m-.1 -.07l.1 .07l-.1 .07" fill="none" stroke="${F.kraft}" stroke-width=".035"/>`);
+      const tx = z(x + (l + .35) * c), ty = z(y - (l + .35) * n);
+      aus.push(hof(tx, z(ty + .18), 'F', .5, F.kraft, '#fff', 'font-style="italic"') + `<path d="M${z(tx - .16)} ${z(ty - .27)}h.36m-.1 -.07l.1 .07l-.1 .07" fill="none" stroke="${F.kraft}" stroke-width=".035"/>`);
     }
     aus.push(`<g${greif('probe')}>${export_ ? '' : `<circle cx="${x}" cy="${y}" r=".6" fill="transparent"/>`}<circle cx="${x}" cy="${y}" r=".15" fill="${Z.sw ? '#fff' : '#ffb454'}" ${wahl.has('probe') && !export_ ? 'stroke="#c65a10" stroke-width=".1"' : rand}/></g>`);
   }
   aus.push('</g>');
   if (Z.rahmen) aus.push(`<rect x=".025" y=".025" width="${z(Z.B - .05)}" height="${z(Z.H - .05)}" fill="none" stroke="${tinte}" stroke-width=".05"/>`);
-  if (bereich && !export_) { const [a, b, c, d] = bereich; aus.push(`<rect x="${X(Math.min(a, c))}" y="${Y(Math.max(b, d))}" width="${z(Math.abs(a - c))}" height="${z(Math.abs(b - d))}" fill="#c65a10" fill-opacity=".1" stroke="#c65a10" stroke-width=".04" stroke-dasharray=".15 .1"/>`); }
+  if (bereich && !export_) { const [a, b, c, d] = bereich; aus.push(`<rect x="${X(Math.min(a, c))}" y="${Y(Math.max(b, d))}" width="${z(Math.abs(a - c) * s)}" height="${z(Math.abs(b - d) * s)}" fill="#c65a10" fill-opacity=".1" stroke="#c65a10" stroke-width=".04" stroke-dasharray=".15 .1"/>`); }
   return aus.join('\n');
 }
 function randregler() {
@@ -658,7 +673,7 @@ function randregler() {
 const paar = {
   get R() { return Z.koerper[0].R; }, set R(v) { for (const k of Z.koerper) k.R = v; },
   get d() { return +Math.abs(Z.koerper[0].x - Z.koerper[1].x).toFixed(2); },
-  set d(v) { const [a, b] = [...Z.koerper].sort((a, b) => a.x - b.x), g = Math.max(0, (Z.B - v) / 2), m = Math.max(-g, Math.min(g, (a.x + b.x) / 2)); a.x = +(m - v / 2).toFixed(4); b.x = +(m + v / 2).toFixed(4); },
+  set d(v) { const [a, b] = [...Z.koerper].sort((a, b) => a.x - b.x), g = Math.max(0, randX() - v / 2), m = Math.max(-g, Math.min(g, (a.x + b.x) / 2)); a.x = +(m - v / 2).toFixed(4); b.x = +(m + v / 2).toFixed(4); },
   get gegen() { return Z.koerper[0].um !== Z.koerper[1].um; }, set gegen(v) { Z.koerper[1].um = Z.koerper[0].um !== v; }
 };
 function spulenregler() {
@@ -672,7 +687,7 @@ let geplant = false, still = false;
 function zeichnen() {
   clearTimeout(uhr); uhr = setTimeout(festhalten, 300);
   if (geplant) return; geplant = true;
-  requestAnimationFrame(() => { geplant = false; randregler(); spulenregler(); const f = document.activeElement?.dataset?.id; $('bild').setAttribute('viewBox', `-.05 -.05 ${Z.B + .1} ${Z.H + .1}`); $('bild').innerHTML = bildInhalt(false); if (f) { still = true; $('bild').querySelector(`[data-id="${f}"]`)?.focus({ preventScroll: true }); still = false; } });
+  requestAnimationFrame(() => { geplant = false; randregler(); spulenregler(); $('voll').textContent = Math.round(Z.zoom * 100) + ' %'; const f = document.activeElement?.dataset?.id; $('bild').setAttribute('viewBox', `-.05 -.05 ${Z.B + .1} ${Z.H + .1}`); $('bild').innerHTML = bildInhalt(false); if (f) { still = true; $('bild').querySelector(`[data-id="${f}"]`)?.focus({ preventScroll: true }); still = false; } });
 }
 
 /* ---- Rückgängig: nach jeder abgeschlossenen Änderung einen Stand merken ---- */
@@ -682,14 +697,14 @@ const inhalt = () => JSON.stringify([Z.art, Z.n, Z.koerper.map(({ id, ...k }) =>
 const ungespeichert = () => inhalt() !== sauber;
 function festhalten() {
   clearTimeout(uhr);
-  if (zug || schieben) { uhr = setTimeout(festhalten, 200); return; }
+  if (zug || schieben || griff) { uhr = setTimeout(festhalten, 200); return; }
   const z = JSON.stringify(Z); if (verlauf[pos]?.z === z) return;
   verlauf.length = pos + 1; verlauf.push({ z, sauber }); if (verlauf.length > 100) verlauf.shift();
   pos = verlauf.length - 1; verlaufKnoepfe();
 }
 function verlaufKnoepfe() { $('zurueck').disabled = pos < 1; $('vor').disabled = pos >= verlauf.length - 1; }
 function springen(d) {
-  if (zug || schieben) return; festhalten();
+  if (zug || schieben || griff) return; festhalten();
   if (!verlauf[pos + d]) return; pos += d;
   const art = Z.art; Z = JSON.parse(verlauf[pos].z); sauber = verlauf[pos].sauber;
   wahl = new Set([...wahl].filter(id => id === 'probe' ? Z.probe.an : Z.koerper.some(k => k.id === id)));
@@ -739,8 +754,8 @@ function oberflaeche() {
     haken(K, 'Platten senkrecht', C, 'senkrecht'); haken(K, 'Umpolen', C, 'um');
   } else {
     const r = document.createElement('div'); r.className = 'reihe'; K.append(r);
-    const dazu = k => { if (k.form === 'spule') { const x = [0, 3, -3, 1.5, -1.5, 4.5, -4.5, 6, -6].find(x => Math.abs(x) < Z.B / 2 && !Z.koerper.some(o => zuNah(o, { ...k, x }))); if (x === undefined) { melde('Für eine weitere Spule ist kein Platz mehr.'); return; } Object.assign(k, { x, y: 0, id: 'k' + nr++ }); Z.koerper.push(k); wahl = new Set([k.id]); oberflaeche(); zeichnen(); return; }
-      k.x = 0; k.y = [3, -3, 1.5, -1.5, 0].find(y => !Z.koerper.some(o => k.form === 'ring' ? zuNah(o, { ...k, y }) : Math.hypot(o.x, o.y - y) < 1)); if (k.y === undefined) { if (k.form === 'ring') { melde('Für einen weiteren Ringmagneten ist kein Platz mehr.'); return; } k.y = 4; } k.id = 'k' + nr++; Z.koerper.push(k); wahl = new Set([k.id]); oberflaeche(); zeichnen(); };
+    const dazu = k => { const cx = Math.round(Z.mx * 2) / 2, cy = Math.round(Z.my * 2) / 2; if (k.form === 'spule') { const x = [0, 3, -3, 1.5, -1.5, 4.5, -4.5, 6, -6].map(x => x + cx).find(x => Math.abs(x) < randX() && !Z.koerper.some(o => zuNah(o, { ...k, x }))); if (x === undefined) { melde('Für eine weitere Spule ist kein Platz mehr.'); return; } Object.assign(k, { x, y: 0, id: 'k' + nr++ }); Z.koerper.push(k); wahl = new Set([k.id]); oberflaeche(); zeichnen(); return; }
+      k.x = k.form === 'ring' ? 0 : cx; k.y = [3, -3, 1.5, -1.5, 0].map(y => cy + Math.round(y / Math.max(1, Z.zoom) * 4) / 4).find(y => !Z.koerper.some(o => k.form === 'ring' ? zuNah(o, { ...k, y }) : Math.hypot(o.x - cx, o.y - y) < 1)); if (k.y === undefined) { if (k.form === 'ring') { melde('Für einen weiteren Ringmagneten ist kein Platz mehr.'); return; } k.y = cy + 4 / Math.max(1, Z.zoom); } k.id = 'k' + nr++; Z.koerper.push(k); wahl = new Set([k.id]); oberflaeche(); zeichnen(); };
     if (Z.art === 'B') { knopf(r, '+ Stabmagnet', () => dazu({ w: 0, l: 4, b: 1.2 })); knopf(r, '+ Hufeisenmagnet', () => dazu({ form: 'huf', w: 0, l: 4.5, b: 3.4, d: 1, homogen: true })); }
     else if (Z.art === 'R') knopf(r, '+ Ringmagnet', () => { const { D, loch, h } = Z.koerper[0]; dazu({ form: 'ring', D, loch, h, um: false }); });
     else if (Z.art === 'S') knopf(r, '+ Spule', () => dazu({ form: 'spule', R: Z.koerper[0].R, um: false }));
@@ -791,7 +806,7 @@ function loeschen() {
   Z.koerper = rest; wahl.clear(); oberflaeche(); zeichnen();
 }
 /* Nach dem Verkleinern des Bildes nichts unerreichbar außerhalb liegen lassen */
-function hereinholen() { for (const k of [...Z.koerper, Z.probe]) { k.x = Math.max(-Z.B / 2, Math.min(Z.B / 2, k.x)); k.y = Math.max(-Z.H / 2, Math.min(Z.H / 2, k.y)); } zeichnen(); }
+function hereinholen() { for (const k of [...Z.koerper, Z.probe]) { k.x = Math.max(-randX(), Math.min(randX(), k.x)); k.y = Math.max(-randY(), Math.min(randY(), k.y)); } zeichnen(); }
 
 /* ---- Auswählen, Ziehen, Tastatur ---- */
 const waehlbar = () => Z.probe.an ? [...Z.koerper, Z.probe] : Z.koerper;
@@ -801,28 +816,83 @@ const zuNah = (a, b) => a.form === 'spule' ? Math.abs(a.x - b.x) < .7 : a.form =
 function setzen(k, x, y) {
   const r = Z.raster ? .25 : .01, G = wahl.has(k.id) ? waehlbar().filter(o => wahl.has(o.id)) : [k];
   const weg = (ziel, f, m) => { const d = Math.round(ziel / r) * r - k[f], w = G.map(o => o[f]); return Math.max(-m - Math.min(...w), Math.min(m - Math.max(...w), d)); };
-  const dx = G.some(o => o.form === 'ring') ? 0 : weg(x, 'x', Z.B / 2), dy = G.some(o => o.form === 'spule') ? 0 : weg(y, 'y', Z.H / 2);
+  const dx = G.some(o => o.form === 'ring') ? 0 : weg(x, 'x', randX()), dy = G.some(o => o.form === 'spule') ? 0 : weg(y, 'y', randY());
   if (Z.art !== 'B' && G.some(g => g !== Z.probe && Z.koerper.some(o => !G.includes(o) && zuNah(o, { ...g, x: g.x + dx, y: g.y + dy })))) return;
   for (const o of G) { o.x = +(o.x + dx).toFixed(4); o.y = +(o.y + dy).toFixed(4); }
   zeichnen();
 }
 let zug = null;
 const neuGewaehlt = () => { oberflaeche(); zeichnen(); };
-const ort = e => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform($('bild').getScreenCTM().inverse()); return [p.x - Z.B / 2, Z.H / 2 - p.y]; };
+const ort = e => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform($('bild').getScreenCTM().inverse()); return ausBild([p.x - Z.B / 2, Z.H / 2 - p.y]); };
+
+/* ---- Zoomen und Verschieben: zoomen(s, w, p) setzt den Zoom so, dass der Weltpunkt w an der Bildstelle p liegt ---- */
+const imBild = e => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform($('bild').getScreenCTM().inverse()); return [p.x - Z.B / 2, Z.H / 2 - p.y]; };
+function zoomen(s, w, p) {
+  Z.zoom = +Math.max(.25, Math.min(5, s)).toFixed(4);
+  Z.mx = +Math.max(-Z.B, Math.min(Z.B, w[0] - p[0] / Z.zoom)).toFixed(4); Z.my = +Math.max(-Z.H, Math.min(Z.H, w[1] - p[1] / Z.zoom)).toFixed(4);
+  /* währenddessen gröber rechnen, danach einmal fein */
+  clearTimeout(zoomt); zoomt = setTimeout(() => { zoomt = 0; zeichnen(); }, 200); zeichnen();
+}
+function autoZoom() {
+  const x = [], y = [], dazu = (a, b, r) => { x.push(a - r, a + r); y.push(b - r, b + r); };
+  if (Z.art === 'C') for (const u of [-1, 1]) for (const v of [-1, 1]) dazu(...zurWelt([u * Z.C.L / 2, v * Z.C.d / 2]), .25);
+  for (const k of Z.koerper) {
+    if (k.form === 'ring') { dazu(-k.D / 2, k.y - k.h / 2, 0); dazu(k.D / 2, k.y + k.h / 2, 0); }
+    else if (k.form === 'spule') { dazu(k.x, k.R, DRAHT); dazu(k.x, -k.R, DRAHT); }
+    else if (Z.art === 'B') { const c = Math.cos(k.w * Math.PI / 180), n = Math.sin(k.w * Math.PI / 180); for (const u of [-k.l / 2, k.l / 2]) for (const v of [-k.b / 2, k.b / 2]) dazu(k.x + u * c - v * n, k.y + u * n + v * c, 0); }
+    else dazu(k.x, k.y, .4);
+  }
+  if (Z.probe.an) dazu(Z.probe.x, Z.probe.y, .2);
+  const a = Math.min(...x), b = Math.max(...x), c = Math.min(...y), d = Math.max(...y);
+  /* Um die Körper herum Platz für die Feldlinien lassen */
+  zoomen(Math.min(2, .5 * Z.B / (b - a), .65 * Z.H / (d - c)), [(a + b) / 2, (c + d) / 2], [0, 0]);
+}
+$('autozoom').onclick = autoZoom; $('voll').onclick = () => zoomen(1, [0, 0], [0, 0]);
+$('groesser').onclick = () => zoomen(Z.zoom * 1.2, [Z.mx, Z.my], [0, 0]); $('kleiner').onclick = () => zoomen(Z.zoom / 1.2, [Z.mx, Z.my], [0, 0]);
+$('bild').addEventListener('wheel', e => {
+  e.preventDefault(); if (zug || griff) return;
+  /* eine Raste des Mausrads = 1,2-fach; Zweifingergeste auf dem Touchpad kommt als Mausrad mit Strg und kleinen Schritten */
+  const d = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 300 : 1) * (e.ctrlKey && Math.abs(e.deltaY) < 50 ? 5 : 1);
+  zoomen(Z.zoom * 1.2 ** Math.max(-2, Math.min(2, -d / 100)), ort(e), imBild(e));
+}, { passive: false });
+$('bild').addEventListener('contextmenu', e => e.preventDefault());
+/* finger: alle Berührungspunkte. griff: laufendes Verschieben (rechte oder mittlere Maustaste) oder Zweifinger-Zoom */
+const finger = new Map();
+function griffNeu() {
+  const p = [...finger.values()].slice(0, 2), m = [(p[0][0] + p.at(-1)[0]) / 2, (p[0][1] + p.at(-1)[1]) / 2];
+  griff = { zahl: p.length, w: ausBild(m), s: Z.zoom, d: p.length > 1 ? Math.max(.2, Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1])) : 1 };
+}
+function griffWeiter() {
+  const p = [...finger.values()].slice(0, 2), d = p.length > 1 ? Math.max(.2, Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1])) : 1;
+  zoomen(griff.s * d / griff.d, griff.w, [(p[0][0] + p.at(-1)[0]) / 2, (p[0][1] + p.at(-1)[1]) / 2]);
+}
 $('bild').addEventListener('pointerdown', e => {
-  if (zug) return;
+  if (e.pointerType === 'mouse' && e.button) { if (zug || griff) return; e.preventDefault(); $('bild').setPointerCapture(e.pointerId); finger.set(e.pointerId, imBild(e)); griffNeu(); return; }
+  if (e.pointerType === 'touch') {
+    finger.set(e.pointerId, imBild(e));
+    if (finger.size === 2) {
+      /* zweiter Finger: was der erste angefangen hat, zurücknehmen */
+      $('bild').setPointerCapture(e.pointerId);
+      if (zug) { for (const [k, x, y] of zug.orte) { k.x = x; k.y = y; } wahl = new Set(zug.wahl); zug = null; bereich = null; neuGewaehlt(); }
+      griffNeu();
+    }
+    if (finger.size > 1) return;
+  }
+  if (zug || griff) return;
+  const merke = { orte: waehlbar().map(k => [k, k.x, k.y]), wahl: [...wahl] };
   const id = e.target.closest?.('[data-id]')?.dataset.id, [x, y] = ort(e), mehr = e.shiftKey || e.ctrlKey || e.metaKey;
   $('bild').setPointerCapture(e.pointerId);
-  if (!id) { zug = { von: [x, y], vorher: mehr ? [...wahl] : [] }; if (!mehr && wahl.size) { wahl.clear(); neuGewaehlt(); } return; }
-  const k = finde(id); zug = { k, dx: k.x - x, dy: k.y - y, start: [e.clientX, e.clientY] };
+  if (!id) { zug = { ...merke, von: [x, y], vorher: mehr ? [...wahl] : [] }; if (!mehr && wahl.size) { wahl.clear(); neuGewaehlt(); } return; }
+  const k = finde(id); zug = { ...merke, k, dx: k.x - x, dy: k.y - y, start: [e.clientX, e.clientY] };
   if (mehr) { wahl.has(id) ? wahl.delete(id) : wahl.add(id); if (!wahl.has(id)) zug.k = null; neuGewaehlt(); }
   else if (!wahl.has(id)) { wahl = new Set([id]); neuGewaehlt(); }
   else zug.einzeln = wahl.size > 1; /* Antippen ohne Ziehen wählt nur diesen Körper aus */
 });
 $('bild').addEventListener('pointermove', e => {
+  if (finger.has(e.pointerId)) { finger.set(e.pointerId, imBild(e)); if (griff) { if (finger.size >= griff.zahl) griffWeiter(); return; } }
   if (!zug) return; const [x, y] = ort(e);
   if (zug.von) {
-    const [a, b] = zug.von; if (!bereich && Math.hypot(x - a, y - b) < .15) return;
+    const [a, b] = zug.von; if (!bereich && Math.hypot(x - a, y - b) < .15 / Z.zoom) return;
     bereich = [a, b, x, y];
     wahl = new Set([...zug.vorher, ...waehlbar().filter(k => k.x >= Math.min(a, x) && k.x <= Math.max(a, x) && k.y >= Math.min(b, y) && k.y <= Math.max(b, y)).map(k => k.id)]); zeichnen();
   } else if (zug.k) {
@@ -830,7 +900,8 @@ $('bild').addEventListener('pointermove', e => {
     zug.los = true; setzen(zug.k, x + zug.dx, y + zug.dy);
   }
 });
-for (const t of ['pointerup', 'pointercancel']) $('bild').addEventListener(t, () => {
+for (const t of ['pointerup', 'pointercancel']) $('bild').addEventListener(t, e => {
+  finger.delete(e.pointerId); if (griff) { if (finger.size > 1) griffNeu(); else if (!finger.size) { griff = null; zeichnen(); } else griff.zahl = 2; return; }
   if (!zug) return; const v = zug; zug = null;
   if (bereich) { bereich = null; neuGewaehlt(); } else if (v.los) zeichnen(); else if (v.einzeln) { wahl = new Set([v.k.id]); neuGewaehlt(); }
 });

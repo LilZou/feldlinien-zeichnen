@@ -7,6 +7,7 @@ Alles steckt in einer Datei, `feldlinien.html`. Sie läuft im Browser, auch ohne
 - **Magnetfeldlinien** sind geschlossen und laufen im Magneten weiter.
 - **Elektrische Feldlinien** treffen senkrecht auf Metall.
 - **Pfeile** sitzen auf den Linien, nicht an ihrem Ende.
+- **Zoomen** mit Mausrad oder zwei Fingern, verschieben mit der rechten Maustaste oder zwei Fingern. Exportiert wird der sichtbare Ausschnitt.
 
 Tests des Rechenkerns: `node --test tests/*.mjs`
 
