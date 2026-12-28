@@ -10,7 +10,7 @@ Alles steckt in einer Datei, `feldlinien.html`. Sie läuft im Browser, auch ohne
 
 Tests des Rechenkerns: `node --test tests/*.mjs`
 
-Im Browser: <https://lilzou.github.io/feldlinien-zeichnen/> (`index.html` leitet nur auf `feldlinien.html` weiter)
+Im Browser: <https://maphinf.de/feldlinien-zeichnen/> (`index.html` leitet nur auf `feldlinien.html` weiter)
 
 ## Lizenz
 
