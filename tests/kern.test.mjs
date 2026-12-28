@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const html = readFileSync(new URL('../feldlinien.html', import.meta.url), 'utf8');
 const kern = html.match(/<script id="kern">([\s\S]*?)<\/script>/)[1];
-const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,hufMasse,raster,konturen,zuschneiden};')();
+const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,hufMasse,zeichnungLesen,zeichnungSchreiben,raster,konturen,zuschneiden};')();
 const nah = (a, b, t) => assert.ok(Math.abs(a - b) < t, `${a} statt ${b}`);
 
 test('Feld der Strecke ist der negative Gradient des Potentials', () => {
@@ -77,7 +77,7 @@ test('Hufeisen: Feld quellenfrei, außerhalb wirbelfrei, zwischen den Polen von 
   }
 });
 test('Hufeisen: Linien geschlossen oder bis zum Rand, n Linien im Bogen, richtige Richtung', () => {
-  for (const M of [[HUF], [{ ...HUF, w: 45, um: true }], [{ ...HUF, d: 2, b: 3, l: 3 }]]) for (const n of [5, 8]) {
+  for (const M of [[HUF], [{ ...HUF, l: 10, homogen: true }], [{ ...HUF, w: 45, um: true }], [{ ...HUF, d: 2, b: 3, l: 3 }]]) for (const n of [5, 8]) {
     const L = K.magnetLinien(M, n, 16, 12), F = K.magnetfeld(M), m = M[0], h = K.hufMasse(m), w = m.w * Math.PI / 180; let schnitte = 0;
     for (const p of L) {
       const a = p[0], b = p.at(-1);
@@ -92,4 +92,20 @@ test('Hufeisen: Linien geschlossen oder bis zum Rand, n Linien im Bogen, richtig
     }
     assert.equal(schnitte, n);
   }
+});
+
+test('Hufeisen mit langen Schenkeln: Feld dazwischen fast homogen', () => {
+  const m = { ...HUF, l: 10, homogen: true }, F = K.magnetfeld([m]), h = K.hufMasse(m), werte = [];
+  for (let i = 2; i <= 8; i++) for (const y of [-.6, 0, .6]) { const [a, b] = F.B(h.mitte + (h.ende - h.mitte) * i / 10, y); assert.ok(b < 0 && Math.abs(a) < .2 * Math.abs(b), `schief: ${a}, ${b}`); werte.push(-b); }
+  assert.ok(Math.max(...werte) / Math.min(...werte) < 1.35, `Schwankung ${Math.max(...werte) / Math.min(...werte)}`);
+});
+test('Zeichnung speichern und öffnen ergibt dasselbe', () => {
+  const Z = { art: 'B', name: 'Hufeisenmagnet', titel: 'Test', B: 12, H: 8, n: 6, koerper: [{ ...HUF, um: true, homogen: true, id: 'k1' }, { x: 1, y: 2, w: 15, l: 4, b: 1.2, id: 'k2' }], probe: { an: true, x: 2, y: 0, id: 'probe' }, C: { L: 8, d: 3, rand: 5, ideal: false, senkrecht: false, um: false }, pot: false, stufen: 5, sw: true, innen: false, rahmen: true, raster: true, gitter: 'punkte', gitterMit: true, staerke: .5, pfeil: 1, ort: .5, maszstab: 2 };
+  const neu = K.zeichnungLesen(K.zeichnungSchreiben(Z));
+  assert.deepEqual(neu, { ...Z, koerper: Z.koerper.map(({ id, ...k }) => k), probe: { an: true, x: 2, y: 0 } });
+});
+test('Fremde oder beschädigte Dateien werden abgelehnt oder bereinigt', () => {
+  for (const t of ['', 'hallo', '[]', 'null', '{"programm":"x"}', '{"programm":"feldlinien","version":2,"zeichnung":{}}', '{"programm":"feldlinien","version":1,"zeichnung":{"art":"toString"}}', '{"programm":"feldlinien","version":1,"zeichnung":{"art":"E"}}']) assert.throws(() => K.zeichnungLesen(t), /Zeichnung/);
+  const z = K.zeichnungLesen(JSON.stringify({ programm: 'feldlinien', version: 1, zeichnung: { art: 'E', B: 1e9, n: '<b>', gitter: '"><script>', koerper: [{ x: 'a', y: 99, q: 0, id: '"><img>' }, null] } }));
+  assert.equal(z.B, 24); assert.equal(z.n, 12); assert.equal(z.gitter, 'aus'); assert.deepEqual(z.koerper, [{ x: 0, y: 5, q: 1 }, { x: 0, y: 0, q: 1 }]);
 });

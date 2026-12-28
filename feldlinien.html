@@ -22,6 +22,8 @@ button[aria-pressed=true] { background:var(--aktiv); border-color:var(--aktiv); 
 .vorlagen summary { padding:9px 2px; }
 .vorlagen details div { display:grid; gap:6px; padding:2px 0 12px; }
 .vorlagen button { text-align:left; }
+label.feld { display:grid; grid-template-columns:auto 1fr; gap:10px; align-items:center; }
+label.feld input { min-width:0; padding:6px 8px; background:var(--leiste); border:1px solid var(--umriss); border-radius:6px; }
 label.wahl { display:grid; grid-template-columns:1fr auto; align-items:center; margin-top:9px; }
 label.wahl select { padding:5px 8px; background:var(--leiste); border:1px solid var(--umriss); border-radius:6px; }
 .reihe { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
@@ -49,6 +51,9 @@ main { min-width:0; min-height:0; display:grid; place-items:center; padding:20px
   <div id="koerper"></div>
   <h2>Darstellung</h2>
   <div id="darstellung"></div>
+  <h2>Zeichnung</h2>
+  <label class="feld">Name <input id="titel" maxlength="80" placeholder="z. B. Dipol Klasse 12"></label>
+  <div class="reihe"><button id="sichern">Speichern</button><button id="oeffnen">Öffnen …</button><input type="file" id="datei" accept=".json,application/json" hidden></div>
   <h2>Bild übernehmen</h2>
   <div class="reihe">
     <button id="svg">SVG speichern</button><button id="png">PNG speichern</button><button id="kopieren">Bild kopieren</button>
@@ -209,6 +214,7 @@ function hufMasse(m) {
   const d = Math.min(m.d, m.b / 2 - .3), ra = m.b / 2, ri = ra - d, l = Math.max(m.l, ra + .5);
   return { ra, ri, d, rm: (ra + ri) / 2, ende: l / 2, mitte: ra - l / 2 }; /* mitte: x des Bogenmittelpunkts */
 }
+const ABFALL = .85;
 const dicke = m => m.form === 'huf' ? hufMasse(m).d : m.b;
 function magnetStroeme(m) {
   const w = m.w * Math.PI / 180, c = Math.cos(w), s = Math.sin(w), P = (u, v) => [m.x + u * c - v * s, m.y + u * s + v * c];
@@ -216,7 +222,9 @@ function magnetStroeme(m) {
   /* Im Bogen nimmt die Magnetisierung mit 1/r ab, dann fließen Ersatzströme nur an den Rändern */
   const h = hufMasse(m), v = m.um ? -1 : 1, S = [], N = 24;
   for (const [ra, k] of [[h.ra, v], [h.ri, -v]]) {
-    for (const o of [1, -1]) S.push([strecke(...P(h.mitte, o * ra), ...P(h.ende, o * ra)), k]);
+    /* homogen: Die Magnetisierung nimmt im Schenkel gleichmäßig ab, er gibt also überall gleich viele Linien ab */
+    const T = m.homogen ? 14 : 1, x = i => h.mitte + (h.ende - h.mitte) * i / T;
+    for (const o of [1, -1]) for (let i = 0; i < T; i++) S.push([strecke(...P(x(i), o * ra), ...P(x(i + 1), o * ra)), k * (m.homogen ? 1 - ABFALL * (i + .5) / T : 1)]);
     const Q = i => { const a = Math.PI / 2 + Math.PI * i / N; return P(h.mitte + ra * Math.cos(a), ra * Math.sin(a)); };
     for (let i = 0; i < N; i++) S.push([strecke(...Q(i), ...Q(i + 1)), k * h.rm / ra]);
   }
@@ -281,6 +289,37 @@ function konturen({ W, nx, ny, x0, y0, h }, stufen) {
   return linien;
 }
 
+/* ---- Zeichnung aus einer Datei lesen: nur Bekanntes übernehmen, Zahlen begrenzen ---- */
+const LINIENZAHL = { E: [4, 24, 12], G: [4, 24, 12], C: [3, 30, 11], B: [2, 16, 8] };
+function zeichnungLesen(text) {
+  let roh; try { roh = JSON.parse(text); } catch { throw new Error('Diese Datei ist keine Zeichnung aus diesem Programm.'); }
+  if (roh?.programm !== 'feldlinien' || !roh.zeichnung) throw new Error('Diese Datei ist keine Zeichnung aus diesem Programm.');
+  if (roh.version > 1) throw new Error('Diese Zeichnung stammt aus einer neueren Version des Programms.');
+  const q = roh.zeichnung, zahl = (v, min, max, sonst) => Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : sonst, ja = (v, sonst = false) => typeof v === 'boolean' ? v : sonst, text_ = v => typeof v === 'string' ? v.slice(0, 80) : '';
+  if (!Object.hasOwn(LINIENZAHL, q.art)) throw new Error('Diese Zeichnung enthält ein unbekanntes Feld.');
+  const B = zahl(q.B, 8, 24, 16), H = zahl(q.H, 5, 18, 10), ort = k => ({ x: zahl(k?.x, -B / 2, B / 2, 0), y: zahl(k?.y, -H / 2, H / 2, 0) });
+  const koerper = q.art === 'C' ? [] : (Array.isArray(q.koerper) ? q.koerper : []).slice(0, 40).map(k => {
+    if (q.art === 'G') return { ...ort(k), q: zahl(Math.round(k?.q), 1, 4, 1) };
+    if (q.art === 'E') return { ...ort(k), q: zahl(Math.round(k?.q), -4, 4, 1) || 1 };
+    const m = { ...ort(k), w: zahl(k?.w, 0, 360, 0) % 360 };
+    return k?.form === 'huf' ? { form: 'huf', ...m, l: zahl(k.l, 3, 10, 6), b: zahl(k.b, 2, 8, 4.4), d: zahl(k.d, .4, 2, 1.2), um: ja(k.um), homogen: ja(k.homogen) } : { ...m, l: zahl(k?.l, 1.5, 10, 5), b: zahl(k?.b, .6, 4, 1.4) };
+  });
+  if (q.art !== 'C' && !koerper.length) throw new Error('In dieser Zeichnung fehlen die Körper.');
+  const C = q.C || {}, [min, max, n] = LINIENZAHL[q.art];
+  return {
+    art: q.art, name: text_(q.name), titel: text_(q.titel), B, H, koerper, n: Math.round(zahl(q.n, min, max, n)),
+    probe: { an: ja(q.probe?.an), ...ort(q.probe) },
+    C: { L: zahl(C.L, 2, 14, 8), d: zahl(C.d, 1, 7, 3), rand: Math.round(zahl(C.rand, 0, 14, 5)), ideal: ja(C.ideal), senkrecht: ja(C.senkrecht), um: ja(C.um) },
+    pot: ja(q.pot), stufen: Math.round(zahl(q.stufen, 1, 16, 5)), sw: ja(q.sw), innen: ja(q.innen, true), rahmen: ja(q.rahmen), raster: ja(q.raster, true),
+    gitter: ['aus', 'punkte', 'linien'].includes(q.gitter) ? q.gitter : 'aus', gitterMit: ja(q.gitterMit),
+    staerke: zahl(q.staerke, .2, 1.2, .5), pfeil: zahl(q.pfeil, .5, 2, 1), ort: zahl(q.ort, .2, .8, .5), maszstab: zahl(q.maszstab, .25, 4, 1)
+  };
+}
+function zeichnungSchreiben(Z) {
+  const { ...z } = Z; z.koerper = Z.koerper.map(({ id, ...k }) => k); const { id, ...p } = Z.probe; z.probe = p;
+  return JSON.stringify({ programm: 'feldlinien', version: 1, zeichnung: z }, null, 1);
+}
+
 /* Linienzug am Bildrand abschneiden. Ergebnis: Stücke mit Angabe, ob sie am Rand beginnen oder enden */
 function zuschneiden(p, B, H) {
   const X = B / 2, Y = H / 2, teile = []; let t = null;
@@ -326,23 +365,23 @@ const GRUPPEN = {
   },
   'Magnetfeld': {
     'Stabmagnet': { art: 'B', koerper: [{ x: 0, y: 0, w: 0, l: 5, b: 1.4 }] },
-    'Hufeisenmagnet': { art: 'B', probe: [2, 0], koerper: [{ form: 'huf', x: 0, y: 0, w: 0, l: 6, b: 4.4, d: 1.2 }] },
+    'Hufeisenmagnet': { art: 'B', probe: [2, 0], koerper: [{ form: 'huf', x: 0, y: 0, w: 0, l: 6, b: 4.4, d: 1.2, homogen: true }] },
     'Zwei Magnete, Anziehung': { art: 'B', koerper: [{ x: -3.5, y: 0, w: 0, l: 4, b: 1.2 }, { x: 3.5, y: 0, w: 0, l: 4, b: 1.2 }] },
     'Zwei Magnete, Abstoßung': { art: 'B', koerper: [{ x: -3.5, y: 0, w: 0, l: 4, b: 1.2 }, { x: 3.5, y: 0, w: 180, l: 4, b: 1.2 }] }
   }
 };
 const VORLAGEN = Object.assign({}, ...Object.values(GRUPPEN));
 const ARTEN = {
-  E: { name: 'Ladung', mehrere: 'Ladungen', probe: 'Probeladung (positiv)', farbe: '#b3261e', linien: [4, 24, 12, 'Linien je Ladungseinheit'], hinweis: 'Das Bild ist ein Schnitt durch ein räumliches Feld. Wie im Schulbuch passt die Liniendichte deshalb nicht überall genau zur Feldstärke.' },
-  G: { name: 'Masse', mehrere: 'Massen', probe: 'Probemasse', farbe: '#2f7a4b', linien: [4, 24, 12, 'Linien je Masseneinheit'], hinweis: 'Das Bild ist ein Schnitt durch ein räumliches Feld. Wie im Schulbuch passt die Liniendichte deshalb nicht überall genau zur Feldstärke.' },
-  C: { mehrere: 'Kondensator', probe: 'Probeladung (positiv)', farbe: '#b3261e', linien: [3, 30, 11, 'Linien zwischen den Platten'], hinweis: 'Gerechnet für lange Platten, deren Querschnitt man sieht. Die Feldlinien treffen senkrecht auf das Metall.' },
-  B: { name: 'Magnet', mehrere: 'Magnete', probe: 'Probemonopol (Nordpol)', farbe: '#1c5a96', linien: [2, 16, 8, 'Linien im Magneten'], hinweis: 'Gerechnet für lange, gleichmäßig magnetisierte Magnete, deren Querschnitt man sieht. Alle Linien sind geschlossen, manche außerhalb des Bildes.' }
+  E: { name: 'Ladung', mehrere: 'Ladungen', probe: 'Probeladung (positiv)', farbe: '#b3261e', linien: [...LINIENZAHL.E, 'Linien je Ladungseinheit'], hinweis: 'Das Bild ist ein Schnitt durch ein räumliches Feld. Wie im Schulbuch passt die Liniendichte deshalb nicht überall genau zur Feldstärke.' },
+  G: { name: 'Masse', mehrere: 'Massen', probe: 'Probemasse', farbe: '#2f7a4b', linien: [...LINIENZAHL.G, 'Linien je Masseneinheit'], hinweis: 'Das Bild ist ein Schnitt durch ein räumliches Feld. Wie im Schulbuch passt die Liniendichte deshalb nicht überall genau zur Feldstärke.' },
+  C: { mehrere: 'Kondensator', probe: 'Probeladung (positiv)', farbe: '#b3261e', linien: [...LINIENZAHL.C, 'Linien zwischen den Platten'], hinweis: 'Gerechnet für lange Platten, deren Querschnitt man sieht. Die Feldlinien treffen senkrecht auf das Metall.' },
+  B: { name: 'Magnet', mehrere: 'Magnete', probe: 'Probemonopol (Nordpol)', farbe: '#1c5a96', linien: [...LINIENZAHL.B, 'Linien im Magneten'], hinweis: 'Gerechnet für lange, gleichmäßig magnetisierte Magnete, deren Querschnitt man sieht. Alle Linien sind geschlossen, manche außerhalb des Bildes.' }
 };
 let Z, wahl = new Set(), nr = 0, speicher = {}, bereich = null;
 
 function laden(name) {
   const v = VORLAGEN[name];
-  Z = { ...(Z || { pot: false, stufen: 5, sw: false, staerke: .5, pfeil: 1, ort: .5, B: 16, H: 10, maszstab: 1, rahmen: false, innen: true, raster: true, gitter: 'aus', gitterMit: false }),
+  Z = { ...(Z || { pot: false, stufen: 5, sw: false, staerke: .5, pfeil: 1, ort: .5, B: 16, H: 10, maszstab: 1, rahmen: false, innen: true, raster: true, gitter: 'aus', gitterMit: false }), titel: '',
     name, art: v.art, n: ARTEN[v.art].linien[2], koerper: v.koerper.map(k => ({ ...k, id: 'k' + nr++ })),
     probe: { an: false, x: v.art === 'C' ? 1 : 0, y: v.art === 'C' ? .5 : 2.5, id: 'probe' }, C: { L: 8, d: 3, rand: 5, ideal: false, senkrecht: false, um: false } };
   if (v.probe) [Z.probe.x, Z.probe.y] = v.probe;
@@ -513,6 +552,7 @@ const cm = v => v + ' cm';
 function oberflaeche() {
   const K = $('koerper'), D = $('darstellung'), E = $('erweitert'), A = ARTEN[Z.art];
   if (!Z.probe.an) wahl.delete('probe');
+  $('titel').value = Z.titel;
   K.innerHTML = D.innerHTML = E.innerHTML = '';
   for (const b of $('vorlagen').querySelectorAll('button')) b.setAttribute('aria-pressed', b.textContent === Z.name);
   K.innerHTML = `<h2>${A.mehrere}</h2>`;
@@ -525,7 +565,7 @@ function oberflaeche() {
   } else {
     const r = document.createElement('div'); r.className = 'reihe'; K.append(r);
     const dazu = k => { k.x = 0; k.y = [3, -3, 1.5, -1.5, 0].find(y => !Z.koerper.some(o => Math.hypot(o.x, o.y - y) < 1)) ?? 4; k.id = 'k' + nr++; Z.koerper.push(k); wahl = new Set([k.id]); oberflaeche(); zeichnen(); };
-    if (Z.art === 'B') { knopf(r, '+ Stabmagnet', () => dazu({ w: 0, l: 4, b: 1.2 })); knopf(r, '+ Hufeisenmagnet', () => dazu({ form: 'huf', w: 0, l: 4.5, b: 3.4, d: 1 })); }
+    if (Z.art === 'B') { knopf(r, '+ Stabmagnet', () => dazu({ w: 0, l: 4, b: 1.2 })); knopf(r, '+ Hufeisenmagnet', () => dazu({ form: 'huf', w: 0, l: 4.5, b: 3.4, d: 1, homogen: true })); }
     else knopf(r, '+ ' + A.name + ' hinzufügen', () => dazu({ q: 1 }));
     if (waehlbar().length > 1) knopf(r, 'Alle auswählen', () => { wahl = new Set(waehlbar().map(k => k.id)); oberflaeche(); zeichnen(); });
     const G = Z.koerper.filter(k => wahl.has(k.id)), k = G[0], a = document.createElement('div'); K.append(a);
@@ -539,7 +579,7 @@ function oberflaeche() {
       a.className = 'auswahl'; a.innerHTML = `<h2>${wahl.size} Elemente ausgewählt</h2>Ziehe eines davon, dann bewegen sich alle gemeinsam.`; aktionen();
     } else {
       a.className = 'auswahl'; a.innerHTML = `<h2>${Z.art === 'B' ? 'Ausgewählter Magnet' : 'Ausgewählte ' + A.name}</h2>`;
-      if (k.form === 'huf') { regler(a, 'Drehung', k, 'w', 0, 345, 15, v => v + '°'); regler(a, 'Länge', k, 'l', 3, 10, .5, cm); regler(a, 'Breite', k, 'b', 2, 8, .2, cm); regler(a, 'Dicke der Schenkel', k, 'd', .4, 2, .1, cm); }
+      if (k.form === 'huf') { regler(a, 'Drehung', k, 'w', 0, 345, 15, v => v + '°'); regler(a, 'Länge', k, 'l', 3, 10, .5, cm); regler(a, 'Breite', k, 'b', 2, 8, .2, cm); regler(a, 'Dicke der Schenkel', k, 'd', .4, 2, .1, cm); haken(a, 'Feld zwischen den Schenkeln fast homogen', k, 'homogen'); }
       else if (Z.art === 'B') { regler(a, 'Drehung', k, 'w', 0, 345, 15, v => v + '°'); regler(a, 'Länge', k, 'l', 1.5, 10, .5, cm); regler(a, 'Breite', k, 'b', .6, 4, .2, cm); }
       else if (Z.art === 'G') regler(a, 'Masse', k, 'q', 1, 4, 1);
       else { const h = { v: Math.abs(k.q) }; regler(a, 'Betrag der Ladung', h, 'v', 1, 4, 1, v => v, () => k.q = Math.sign(k.q) * h.v); }
@@ -619,12 +659,30 @@ $('bild').addEventListener('keydown', e => {
 /* ---- Export ---- */
 const melde = t => $('meldung').textContent = t;
 const svgText = () => `<svg xmlns="http://www.w3.org/2000/svg" width="${Z.B}cm" height="${Z.H}cm" viewBox="0 0 ${Z.B} ${Z.H}">\n${bildInhalt(true)}\n</svg>`;
-function speichern(blob, endung) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'feldlinien-' + Z.name.toLowerCase().replace(/[^a-zäöüß]+/g, '-') + endung; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); melde('Gespeichert: ' + a.download); }
+const dateiname = () => Z.titel.trim().replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/^\.+/, '') || 'feldlinien-' + (Z.name || 'zeichnung').toLowerCase().replace(/[^a-zäöüß]+/g, '-');
+function speichern(blob, endung) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = dateiname() + endung; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); melde('Gespeichert: ' + a.download); }
 async function pngBlob() {
   const i = new Image(), px = 300 / 2.54; i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgText()); await i.decode();
   const c = document.createElement('canvas'); c.width = Math.round(Z.B * px); c.height = Math.round(Z.H * px); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
   return new Promise(f => c.toBlob(f, 'image/png'));
 }
+$('titel').oninput = e => Z.titel = e.target.value;
+const sichern = () => speichern(new Blob([zeichnungSchreiben(Z)], { type: 'application/json' }), '.json');
+function oeffnen(text, datei = '') {
+  const q = zeichnungLesen(text);
+  if (!q.titel) q.titel = datei.replace(/\.json$/i, '');
+  if (!Object.hasOwn(VORLAGEN, q.name)) q.name = '';
+  q.koerper.forEach(k => k.id = 'k' + nr++); q.probe.id = 'probe'; Z = q; wahl.clear();
+  for (const d of $('vorlagen').children) d.open = Object.values(GRUPPEN[d.dataset.gruppe]).some(v => v.art === q.art);
+  oberflaeche(); zeichnen();
+}
+$('sichern').onclick = sichern;
+$('oeffnen').onclick = () => $('datei').click();
+$('datei').onchange = async e => {
+  const d = e.target.files[0]; e.target.value = ''; if (!d) return;
+  try { oeffnen(await d.text(), d.name); melde('Geöffnet: ' + d.name); } catch (f) { melde(f.message); }
+};
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); sichern(); } });
 $('svg').onclick = () => speichern(new Blob([svgText()], { type: 'image/svg+xml' }), '.svg');
 $('png').onclick = async () => speichern(await pngBlob(), '.png');
 $('kopieren').onclick = async () => { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob() })]); melde('Bild kopiert. In Word mit Strg+V einfügen.'); } catch { melde('Kopieren hat dieser Browser nicht erlaubt. Speichere das Bild stattdessen als PNG.'); } };
