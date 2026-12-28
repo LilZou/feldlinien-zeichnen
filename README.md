@@ -9,3 +9,9 @@ Alles steckt in einer Datei, `feldlinien.html`. Sie läuft im Browser, auch ohne
 - **Pfeile** sitzen auf den Linien, nicht an ihrem Ende.
 
 Tests des Rechenkerns: `node --test tests/*.mjs`
+
+Im Browser: <https://lilzou.github.io/feldlinien-zeichnen/> (`index.html` leitet nur auf `feldlinien.html` weiter)
+
+## Lizenz
+
+© 2026 Patrick Hetzel. Freie Software unter der GNU General Public License, Version 3 oder neuer (siehe `LICENSE`). Jeder darf das Programm nutzen, weitergeben und verändern. Wer es weitergibt, auch verändert, muss den Quellcode unter derselben Lizenz mitgeben und den Urheber nennen.
