@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const html = readFileSync(new URL('../feldlinien.html', import.meta.url), 'utf8');
 const kern = html.match(/<script id="kern">([\s\S]*?)<\/script>/)[1];
-const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,hufMasse,zeichnungLesen,zeichnungSchreiben,schleifePsi,bandPsi,ringfeld,ringLinien,imRing,raster,konturen,zuschneiden};')();
+const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,hufMasse,zeichnungLesen,zeichnungSchreiben,schleifePsi,bandPsi,ringfeld,ringLinien,imRing,spulenfeld,spulenLinien,raster,konturen,zuschneiden};')();
 const nah = (a, b, t) => assert.ok(Math.abs(a - b) < t, `${a} statt ${b}`);
 
 test('Feld der Strecke ist der negative Gradient des Potentials', () => {
@@ -134,5 +134,31 @@ test('Ringmagnet: Linien geschlossen oder bis zum Rand, richtige Richtung, spieg
       p[p.length >> 1][0] < 0 ? links++ : rechts++;
     }
     assert.ok(zu > 0); assert.equal(links, rechts);
+  }
+});
+
+const PAAR = [{ form: 'spule', x: -1.5, y: 0, R: 3, um: false }, { form: 'spule', x: 1.5, y: 0, R: 3, um: false }];
+test('Spulen: Achsenfeld nach Formel, Helmholtzfeld in der Mitte homogen', () => {
+  const eine = K.spulenfeld([{ ...PAAR[0], x: 0 }]), F = K.spulenfeld(PAAR), b0 = eine.achse(0);
+  nah(b0, Math.PI / 3, 1e-12); nah(F.achse(0) / b0, 2 * .8 ** 1.5, 1e-9);
+  for (const x of [0, 1, 4]) for (const G of [eine, F]) nah(G.B(x, 0)[0], G.achse(x), 2e-3);
+  for (const x of [-.75, 0, .75]) for (const y of [-.75, 0, .75]) { const [a, b] = F.B(x, y); nah(a / F.achse(0), 1, .01); nah(b / F.achse(0), 0, .01); }
+  const G = K.spulenfeld([PAAR[0], { ...PAAR[1], um: true }]); nah(G.B(0, 0)[0], 0, 1e-9); assert.ok(G.B(-1, 0)[0] > 0 && G.B(1, 0)[0] < 0);
+});
+test('Spulen: Linien in der Mitte gleichmäßig verteilt', () => {
+  const y = K.spulenLinien(PAAR, 10, 16, 10).flatMap(p => p.slice(1).flatMap((q, i) => (p[i][0] < 0) !== (q[0] < 0) ? [q[1]] : [])).filter(y => Math.abs(y) < 1.9).sort((a, b) => a - b);
+  assert.equal(y.length, 6); for (let i = 1; i < y.length; i++) nah(y[i] - y[i - 1], .6, .04);
+});
+test('Spulen: Linien geschlossen oder bis zum Rand, richtige Richtung, spiegelbildlich', () => {
+  for (const M of [[PAAR[0]], PAAR, [PAAR[0], { ...PAAR[1], um: true }], [{ ...PAAR[0], um: true }], [...PAAR, { ...PAAR[0], x: 5, R: 1 }]]) for (const n of [4, 10, 20]) {
+    const L = K.spulenLinien(M, n, 16, 10), F = K.spulenfeld(M); assert.ok(L.length >= (n === 4 ? 2 : n * .7), `nur ${L.length} Linien`); let oben = 0;
+    for (const p of L) {
+      const a = p[0], b = p.at(-1); let gut = 0, alle = 0;
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-9) for (const q of [a, b]) assert.ok(Math.abs(q[0]) >= 8 || Math.abs(q[1]) >= 5, `offenes Ende ${q}`);
+      for (let i = 1; i < p.length; i += Math.max(1, p.length >> 6)) { const f = F.B((p[i][0] + p[i - 1][0]) / 2, (p[i][1] + p[i - 1][1]) / 2); alle++; if ((p[i][0] - p[i - 1][0]) * f[0] + (p[i][1] - p[i - 1][1]) * f[1] > 0) gut++; }
+      if (p.length > 9) assert.ok(gut / alle > .8, `Richtung ${gut}/${alle}`);
+      if (p[0][1] > 0) oben++;
+    }
+    assert.equal(oben * 2, L.length);
   }
 });

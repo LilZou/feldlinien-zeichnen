@@ -315,6 +315,31 @@ function ringLinien(M, n, B, H, fein = .07) {
   return ausrichten(halb, F.B).flatMap(p => [p, p.map(([x, y]) => [-x, y])]);
 }
 
+/* ---- Kurze Spulen (Kreisströme) mit gemeinsamer, waagerechter Achse y = 0 ----
+   { form: 'spule', x, y: 0, R, um }. Alle führen denselben Strom; um = false: oben aus der Zeichenebene heraus, Feld auf der Achse nach rechts. */
+const DRAHT = .28;
+function spulenfeld(M) {
+  const psi = (x, r) => { if (r <= 0) return 0; let p = 0; for (const m of M) p += (m.um ? -1 : 1) * schleifePsi(m.R, r, x - m.x); return p; };
+  /* Feld auf der Achse; dort ist psi = achse(x) r^2 / 2 */
+  const achse = x => M.reduce((s, m) => s + (m.um ? -1 : 1) * Math.PI * m.R ** 2 / Math.hypot(m.R, x - m.x) ** 3, 0);
+  const B = (x, y) => {
+    const r = Math.max(Math.abs(y), .02), e = 1e-3;
+    const bx = (psi(x, r + e) - psi(x, r - e)) / (2 * e * r), br = -(psi(x + e, r) - psi(x - e, r)) / (2 * e * r);
+    return [bx, Math.abs(y) < .02 ? br * y / .02 : br * Math.sign(y)];
+  };
+  return { psi, achse, B };
+}
+function spulenLinien(M, n, B, H, fein = .07) {
+  if (!M.length) return [];
+  /* Stufen so, dass die Linien in einem homogenen Feld gleiche Abstände haben: psi = B0 r^2 / 2 mit r = (k + 1/2) * Abstand */
+  const F = spulenfeld(M), orte = M.map(m => m.x), mitte = orte.reduce((a, b) => a + b) / M.length, B0 = Math.max(...[...orte, mitte].map(x => Math.abs(F.achse(x))));
+  const abstand = 2 * Math.max(...M.map(m => m.R)) / n, g = raster((x, y) => F.psi(x, y + H / 4), B, H / 2, fein), stufen = [];
+  for (let k = 0; k < 400; k++) { const p = B0 / 2 * ((k + .5) * abstand) ** 2; if (p >= g.max && -p <= g.min) break; stufen.push(p, -p); }
+  /* Nur die obere Hälfte rechnen und spiegeln; was ganz im gezeichneten Leiter liegt, fällt weg */
+  const halb = konturen(g, stufen).map(p => p.map(([x, y]) => [x, y + H / 4])).filter(p => p.some(([x, y]) => M.every(m => Math.hypot(x - m.x, y - m.R) > DRAHT + .25)));
+  return ausrichten(halb, F.B).flatMap(p => [p, p.map(([x, y]) => [x, -y])]);
+}
+
 /* ---- Höhenlinien (Marching Squares) ---- */
 function raster(f, B, H, h) {
   const x0 = -B / 2 - h * 1.37, y0 = -H / 2 - h * 1.37, nx = Math.ceil(B / h) + 4, ny = Math.ceil(H / h) + 4, W = new Float64Array(nx * ny);
@@ -347,7 +372,7 @@ function konturen({ W, nx, ny, x0, y0, h }, stufen) {
 }
 
 /* ---- Zeichnung aus einer Datei lesen: nur Bekanntes übernehmen, Zahlen begrenzen ---- */
-const LINIENZAHL = { E: [4, 24, 12], G: [4, 24, 12], C: [3, 30, 11], B: [2, 16, 8], R: [2, 16, 8] };
+const LINIENZAHL = { E: [4, 24, 12], G: [4, 24, 12], C: [3, 30, 11], B: [2, 16, 8], R: [2, 16, 8], S: [4, 20, 10] };
 function zeichnungLesen(text) {
   let roh; try { roh = JSON.parse(text); } catch { throw new Error('Diese Datei ist keine Zeichnung aus diesem Programm.'); }
   if (roh?.programm !== 'feldlinien' || !roh.zeichnung) throw new Error('Diese Datei ist keine Zeichnung aus diesem Programm.');
@@ -359,6 +384,7 @@ function zeichnungLesen(text) {
     if (q.art === 'G') return { ...ort(k), q: zahl(Math.round(k?.q), 1, 4, 1) };
     if (q.art === 'E') return { ...ort(k), q: zahl(Math.round(k?.q), -4, 4, 1) || 1 };
     if (q.art === 'R') return { form: 'ring', x: 0, y: ort(k).y, D: zahl(k?.D, 1.5, 12, 7), loch: zahl(k?.loch, 0, 10, 3), h: zahl(k?.h, .5, 6, 1.6), um: ja(k?.um) };
+    if (q.art === 'S') return { form: 'spule', x: ort(k).x, y: 0, R: zahl(k?.R, 1, 8, 2.5), um: ja(k?.um) };
     const m = { ...ort(k), w: zahl(k?.w, 0, 360, 0) % 360 };
     return k?.form === 'huf' ? { form: 'huf', ...m, l: zahl(k.l, 3, 10, 6), b: zahl(k.b, 2, 8, 4.4), d: zahl(k.d, .4, 2, 1.2), um: ja(k.um), homogen: ja(k.homogen) } : { ...m, l: zahl(k?.l, 1.5, 10, 5), b: zahl(k?.b, .6, 4, 1.4) };
   });
@@ -425,6 +451,8 @@ const GRUPPEN = {
     'Stabmagnet': { art: 'B', koerper: [{ x: 0, y: 0, w: 0, l: 5, b: 1.4 }] },
     'Hufeisenmagnet': { art: 'B', probe: [2, 0], koerper: [{ form: 'huf', x: 0, y: 0, w: 0, l: 6, b: 4.4, d: 1.2, homogen: true }] },
     'Ringmagnet': { art: 'R', koerper: [{ form: 'ring', x: 0, y: 0, D: 7, loch: 3, h: 1.6, um: false }] },
+    'Kreisstrom': { art: 'S', koerper: [{ form: 'spule', x: 0, y: 0, R: 2.5, um: false }] },
+    'Helmholtzspulen': { art: 'S', probe: [0, .5], koerper: [{ form: 'spule', x: -1.5, y: 0, R: 3, um: false }, { form: 'spule', x: 1.5, y: 0, R: 3, um: false }] },
     'Zwei Magnete, Anziehung': { art: 'B', koerper: [{ x: -3.5, y: 0, w: 0, l: 4, b: 1.2 }, { x: 3.5, y: 0, w: 0, l: 4, b: 1.2 }] },
     'Zwei Magnete, Abstoßung': { art: 'B', koerper: [{ x: -3.5, y: 0, w: 0, l: 4, b: 1.2 }, { x: 3.5, y: 0, w: 180, l: 4, b: 1.2 }] }
   }
@@ -435,8 +463,11 @@ const ARTEN = {
   G: { name: 'Masse', mehrere: 'Massen', probe: 'Probemasse', farbe: '#2f7a4b', linien: [...LINIENZAHL.G, 'Linien je Masseneinheit'], hinweis: 'Das Bild ist ein Schnitt durch ein räumliches Feld. Wie im Schulbuch passt die Liniendichte deshalb nicht überall genau zur Feldstärke.' },
   C: { mehrere: 'Kondensator', probe: 'Probeladung (positiv)', farbe: '#b3261e', linien: [...LINIENZAHL.C, 'Linien zwischen den Platten'], hinweis: 'Gerechnet für lange Platten, deren Querschnitt man sieht. Die Feldlinien treffen senkrecht auf das Metall.' },
   R: { name: 'Ringmagnet', mehrere: 'Ringmagnete', probe: 'Probemonopol (Nordpol)', farbe: '#1c5a96', linien: [...LINIENZAHL.R, 'Linien je Seite (ungefähr)'], hinweis: 'Räumlich gerechnet: Man sieht den Schnitt durch die Mitte eines runden Rings. Ringmagnete lassen sich nur längs ihrer Achse verschieben und nicht mit anderen Magneten mischen.' },
+  S: { name: 'Spule', mehrere: 'Spulen', probe: 'Probemonopol (Nordpol)', farbe: '#1c5a96', linien: [...LINIENZAHL.S, 'Linien durch die Spule (ungefähr)'], hinweis: 'Räumlich gerechnet: Man sieht den Schnitt durch kurze, runde Spulen mit gleicher Stromstärke. ⊙ heißt: Der Strom fließt auf dich zu, ⊗: von dir weg. Spulen lassen sich nur längs ihrer Achse verschieben.' },
   B: { name: 'Magnet', mehrere: 'Magnete', probe: 'Probemonopol (Nordpol)', farbe: '#1c5a96', linien: [...LINIENZAHL.B, 'Linien im Magneten'], hinweis: 'Gerechnet für lange, gleichmäßig magnetisierte Magnete, deren Querschnitt man sieht. Alle Linien sind geschlossen, manche außerhalb des Bildes.' }
 };
+/* Bereich in und zwischen den Spulen: dort und außerhalb bekommt jede Linie einen eigenen Pfeil */
+const imSpulenraum = (x, y) => { const o = Z.koerper.map(m => m.x); return Math.abs(y) < Math.max(...Z.koerper.map(m => m.R)) && x > Math.min(...o) - 1 && x < Math.max(...o) + 1; };
 const magnetisch = () => Z.art === 'B' || Z.art === 'R', imKoerper = (m, x, y) => m.form === 'ring' ? imRing(m, x, y) : imMagnet(m, x, y);
 let Z, wahl = new Set(), nr = 0, speicher = {}, bereich = null;
 
@@ -465,6 +496,7 @@ function linienBerechnen() {
   if (art === 'E' || art === 'G') return merken('linien', [art, n, B, H, ladungen()], () => punktLinien(ladungen(), n, B, H));
   if (art === 'B') return merken('linien', [art, n, B, H, Z.koerper, !!zug?.los], () => magnetLinien(Z.koerper, n, B, H, zug?.los ? .12 : .07));
   if (art === 'R') return merken('linien', [art, n, B, H, Z.koerper, !!zug?.los], () => ringLinien(Z.koerper, n, B, H, zug?.los ? .12 : .07));
+  if (art === 'S') return merken('linien', [art, n, B, H, Z.koerper, !!zug?.los], () => spulenLinien(Z.koerper, n, B, H, zug?.los ? .12 : .07));
   return merken('linien', [art, n, B, H, C], () => {
     if (C.ideal) return Array.from({ length: n }, (_, i) => { const x = ((i + .5) / n - .5) * C.L; return [[x, C.d / 2], [x, -C.d / 2]].map(zurWelt); });
     const [b, h] = C.senkrecht ? [H, B] : [B, H];
@@ -473,7 +505,7 @@ function linienBerechnen() {
 }
 function potBerechnen() {
   const { art, B, H, C, stufen } = Z;
-  if (!Z.pot || magnetisch()) return [];
+  if (!Z.pot || magnetisch() || Z.art === 'S') return [];
   return merken('pot', [art, B, H, C, stufen, ladungen()], () => {
     if (art === 'C') {
       const w = Array.from({ length: stufen }, (_, i) => 2 * (i + 1) / (stufen + 1) - 1);
@@ -490,6 +522,7 @@ function potBerechnen() {
 function kraft(x, y) {
   if (Z.art === 'B') { const e = magnetfeld([{ l: 5, b: 1.4, w: 0, x: 0, y: 0 }]).B(2.5, 0)[0]; return magnetfeld(Z.koerper).B(x, y).map(v => v / e * 4); }
   if (Z.art === 'R') { const e = ringfeld([{ D: 7, loch: 3, h: 1.6, y: 0 }]).B(2.5, .8)[1]; return ringfeld(Z.koerper).B(x, y).map(v => v / e * 4); }
+  if (Z.art === 'S') { const e = spulenfeld([{ x: -1.5, R: 3 }, { x: 1.5, R: 3 }]).achse(0); return spulenfeld(Z.koerper).B(x, y).map(v => v / e * 1.5); }
   if (Z.art !== 'C') return punktFeld(ladungen(), x, y).map(v => v * 9);
   const [u, v] = insLokale(x, y), C = Z.C; let f;
   if (C.ideal) f = Math.abs(u) <= C.L / 2 && Math.abs(v) < C.d / 2 ? [0, -1] : [0, 0]; else f = kond().feld(u, v).map(k => k * C.d / 2);
@@ -520,9 +553,9 @@ function bildInhalt(export_) {
     if (t.von && t.bis && laenge(t.p) < .3) continue;
     d += pfad(t.p);
     let stuecke = [t];
-    if (magnetisch()) { /* innen und außen getrennt mit Pfeilen versehen */
-      stuecke = []; let r = [t.p[0]], zu = Math.hypot(t.p[0][0] - t.p.at(-1)[0], t.p[0][1] - t.p.at(-1)[1]) < 1e-9, wo = Z.koerper.some(m => imKoerper(m, ...t.p[0]));
-      for (const q of t.p.slice(1)) { const jetzt = Z.koerper.some(m => imKoerper(m, ...q)); r.push(q); if (jetzt !== wo) { stuecke.push({ p: r, wo }); r = [q]; wo = jetzt; } }
+    if (magnetisch() || Z.art === 'S') { const drin = Z.art === 'S' ? q => imSpulenraum(...q) : q => Z.koerper.some(m => imKoerper(m, ...q)); /* innen und außen getrennt mit Pfeilen versehen */
+      stuecke = []; let r = [t.p[0]], zu = Math.hypot(t.p[0][0] - t.p.at(-1)[0], t.p[0][1] - t.p.at(-1)[1]) < 1e-9, wo = drin(t.p[0]);
+      for (const q of t.p.slice(1)) { const jetzt = drin(q); r.push(q); if (jetzt !== wo) { stuecke.push({ p: r, wo }); r = [q]; wo = jetzt; } }
       stuecke.push({ p: r, wo });
       if (zu && stuecke.length > 1) { const e = stuecke.pop(); stuecke[0] = { p: e.p.concat(stuecke[0].p), wo: e.wo }; }
       else { stuecke[0].von = t.von; stuecke.at(-1).bis = t.bis; }
@@ -530,7 +563,7 @@ function bildInhalt(export_) {
     for (const s of stuecke) {
       const L = laenge(s.p); if (L < .5 * Z.pfeil) continue;
       let o = Z.ort * L; if (s.bis && !s.von) o = Math.min(o, 4 * Z.ort); else if (s.von && !s.bis) o = Math.max(o, L - 4 * (1 - Z.ort));
-      pfeil(s.p, o, s.wo ? (Z.art === 'R' ? .45 : .62) * Math.min(...Z.koerper.map(dicke)) / Z.n : 9);
+      pfeil(s.p, o, s.wo && Z.art !== 'S' ? (Z.art === 'R' ? .45 : .62) * Math.min(...Z.koerper.map(dicke)) / Z.n : 9);
     }
   }
   const linien = `<path d="${d}" fill="none" stroke="${F.linie}" stroke-width="${z(b)}" stroke-linejoin="round" stroke-linecap="round"/><path d="${pf}" fill="${F.linie}"/>`;
@@ -568,6 +601,17 @@ function bildInhalt(export_) {
       }).join('');
     }).join('');
     aus.push(Z.innen ? kasten + `<g pointer-events="none">${linien}</g>` + text : linien + kasten + text);
+  } else if (Z.art === 'S') {
+    /* hinten: dünne Kanten der Spule; vorn: die beiden Leiterquerschnitte mit Stromrichtung */
+    const k = Z.koerper, w = DRAHT;
+    aus.push(k.map(m => `<path d="M${X(m.x - w)} ${Y(m.R)}V${Y(-m.R)}M${X(m.x + w)} ${Y(m.R)}V${Y(-m.R)}" stroke="${Z.sw ? '#999' : '#a9b7c6'}" stroke-width=".03"/>`).join(''), `<g pointer-events="none">${linien}</g>`);
+    for (const m of k) {
+      const kontur = wahl.has(m.id) && !export_ ? 'stroke="#c65a10" stroke-width=".1"' : rand, e = z(w * .6);
+      aus.push(`<g${greif(m.id)}>${export_ ? '' : `<rect x="${X(m.x - w)}" y="${Y(m.R)}" width="${2 * w}" height="${z(2 * m.R)}" fill="transparent"/>`}` + [1, -1].map(v => {
+        const x = X(m.x), y = Y(v * m.R), raus = (v > 0) !== m.um;
+        return `<circle cx="${x}" cy="${y}" r="${w}" fill="${Z.sw ? '#fff' : '#f2c17d'}" ${kontur}/>` + (raus ? `<circle cx="${x}" cy="${y}" r=".08" fill="${tinte}"/>` : `<path d="M${z(x - e)} ${z(y - e)}l${2 * e} ${2 * e}m0 ${-2 * e}l${-2 * e} ${2 * e}" stroke="${tinte}" stroke-width=".05"/>`);
+      }).join('') + '</g>');
+    }
   } else aus.push(linien);
   if (Z.art === 'C') {
     const C = Z.C, dk = .25;
@@ -604,11 +648,25 @@ function randregler() {
   const m = randMax(kond(), Z.n), i = l.querySelector('input'); i.max = m; i.value = Math.min(Z.C.rand, m); i.disabled = !m;
   l.querySelector('output').textContent = Z.C.rand >= m ? m + ' (alle)' : Z.C.rand;
 }
+/* Zwei Spulen gemeinsam einstellen; der Abstand ändert sich auch beim Ziehen im Bild */
+const paar = {
+  get R() { return Z.koerper[0].R; }, set R(v) { for (const k of Z.koerper) k.R = v; },
+  get d() { return +Math.abs(Z.koerper[0].x - Z.koerper[1].x).toFixed(2); },
+  set d(v) { const [a, b] = [...Z.koerper].sort((a, b) => a.x - b.x), g = Math.max(0, (Z.B - v) / 2), m = Math.max(-g, Math.min(g, (a.x + b.x) / 2)); a.x = +(m - v / 2).toFixed(4); b.x = +(m + v / 2).toFixed(4); },
+  get gegen() { return Z.koerper[0].um !== Z.koerper[1].um; }, set gegen(v) { Z.koerper[1].um = Z.koerper[0].um !== v; }
+};
+function spulenregler() {
+  const l = $('spulenabstand'); if (!l || Z.koerper.length !== 2) return;
+  l.querySelector('input').value = paar.d; l.querySelector('output').textContent = cm(paar.d).replace('.', ',');
+  const gleich = Math.abs(paar.d - paar.R) < .005 && Z.koerper[0].R === Z.koerper[1].R;
+  $('spulenknopf').disabled = gleich;
+  $('spulentext').textContent = paar.gegen ? 'Gegensinnige Ströme: In der Mitte heben sich die Felder auf.' : gleich ? 'Abstand = Radius: In der Mitte ist das Feld nahezu homogen.' : paar.d < paar.R ? 'Abstand kleiner als der Radius: Das Feld ist in der Mitte am stärksten.' : 'Abstand größer als der Radius: Zwischen den Spulen wird das Feld schwächer.';
+}
 let geplant = false, still = false;
 function zeichnen() {
   clearTimeout(uhr); uhr = setTimeout(festhalten, 300);
   if (geplant) return; geplant = true;
-  requestAnimationFrame(() => { geplant = false; randregler(); const f = document.activeElement?.dataset?.id; $('bild').setAttribute('viewBox', `-.05 -.05 ${Z.B + .1} ${Z.H + .1}`); $('bild').innerHTML = bildInhalt(false); if (f) { still = true; $('bild').querySelector(`[data-id="${f}"]`)?.focus({ preventScroll: true }); still = false; } });
+  requestAnimationFrame(() => { geplant = false; randregler(); spulenregler(); const f = document.activeElement?.dataset?.id; $('bild').setAttribute('viewBox', `-.05 -.05 ${Z.B + .1} ${Z.H + .1}`); $('bild').innerHTML = bildInhalt(false); if (f) { still = true; $('bild').querySelector(`[data-id="${f}"]`)?.focus({ preventScroll: true }); still = false; } });
 }
 
 /* ---- Rückgängig: nach jeder abgeschlossenen Änderung einen Stand merken ---- */
@@ -675,23 +733,31 @@ function oberflaeche() {
     haken(K, 'Platten senkrecht', C, 'senkrecht'); haken(K, 'Umpolen', C, 'um');
   } else {
     const r = document.createElement('div'); r.className = 'reihe'; K.append(r);
-    const dazu = k => { k.x = 0; k.y = [3, -3, 1.5, -1.5, 0].find(y => !Z.koerper.some(o => k.form === 'ring' ? zuNah(o, { ...k, y }) : Math.hypot(o.x, o.y - y) < 1)); if (k.y === undefined) { if (k.form === 'ring') { melde('Für einen weiteren Ringmagneten ist kein Platz mehr.'); return; } k.y = 4; } k.id = 'k' + nr++; Z.koerper.push(k); wahl = new Set([k.id]); oberflaeche(); zeichnen(); };
+    const dazu = k => { if (k.form === 'spule') { const x = [0, 3, -3, 1.5, -1.5, 4.5, -4.5, 6, -6].find(x => Math.abs(x) < Z.B / 2 && !Z.koerper.some(o => zuNah(o, { ...k, x }))); if (x === undefined) { melde('Für eine weitere Spule ist kein Platz mehr.'); return; } Object.assign(k, { x, y: 0, id: 'k' + nr++ }); Z.koerper.push(k); wahl = new Set([k.id]); oberflaeche(); zeichnen(); return; }
+      k.x = 0; k.y = [3, -3, 1.5, -1.5, 0].find(y => !Z.koerper.some(o => k.form === 'ring' ? zuNah(o, { ...k, y }) : Math.hypot(o.x, o.y - y) < 1)); if (k.y === undefined) { if (k.form === 'ring') { melde('Für einen weiteren Ringmagneten ist kein Platz mehr.'); return; } k.y = 4; } k.id = 'k' + nr++; Z.koerper.push(k); wahl = new Set([k.id]); oberflaeche(); zeichnen(); };
     if (Z.art === 'B') { knopf(r, '+ Stabmagnet', () => dazu({ w: 0, l: 4, b: 1.2 })); knopf(r, '+ Hufeisenmagnet', () => dazu({ form: 'huf', w: 0, l: 4.5, b: 3.4, d: 1, homogen: true })); }
     else if (Z.art === 'R') knopf(r, '+ Ringmagnet', () => { const { D, loch, h } = Z.koerper[0]; dazu({ form: 'ring', D, loch, h, um: false }); });
+    else if (Z.art === 'S') knopf(r, '+ Spule', () => dazu({ form: 'spule', R: Z.koerper[0].R, um: false }));
     else knopf(r, '+ ' + A.name + ' hinzufügen', () => dazu({ q: 1 }));
+    if (Z.art === 'S' && Z.koerper.length === 2) {
+      const p = document.createElement('div'); K.append(p); regler(p, 'Radius beider Spulen', paar, 'R', 1, 8, .25, cm); regler(p, 'Abstand', paar, 'd', .75, 12, .25, cm); p.lastChild.id = 'spulenabstand';
+      haken(p, 'Ströme gegensinnig', paar, 'gegen'); knopf(p, 'Abstand = Radius', () => { paar.d = paar.R; zeichnen(); }).id = 'spulenknopf';
+      const t = document.createElement('p'); t.className = 'hinweis'; t.id = 'spulentext'; p.append(t); spulenregler();
+    }
     if (waehlbar().length > 1) knopf(r, 'Alle auswählen', () => { wahl = new Set(waehlbar().map(k => k.id)); oberflaeche(); zeichnen(); });
     const G = Z.koerper.filter(k => wahl.has(k.id)), k = G[0], a = document.createElement('div'); K.append(a);
     const aktionen = () => {
       const s = document.createElement('div'); s.className = 'reihe'; a.append(s);
-      if (Z.art !== 'G') knopf(s, 'Umpolen', () => { for (const k of G) if (k.form) k.um = !k.um; else if (Z.art === 'B') k.w = (k.w + 180) % 360; else k.q = -k.q; oberflaeche(); zeichnen(); });
+      if (Z.art !== 'G') knopf(s, Z.art === 'S' ? 'Strom umkehren' : 'Umpolen', () => { for (const k of G) if (k.form) k.um = !k.um; else if (Z.art === 'B') k.w = (k.w + 180) % 360; else k.q = -k.q; oberflaeche(); zeichnen(); });
       if (Z.koerper.length > G.length) knopf(s, 'Löschen', loeschen);
     };
-    if (!k) { a.className = 'hinweis'; a.textContent = `Im Bild ziehen, um zu verschieben. Antippen, um ${Z.art === 'B' ? 'den Magneten zu drehen' : Z.art === 'R' ? 'die Maße zu ändern' : 'den Wert zu ändern'}. Mehrere auswählen: einen Rahmen auf freier Fläche aufziehen oder mit gedrückter Umschalttaste antippen.`; }
+    if (!k) { a.className = 'hinweis'; a.textContent = `Im Bild ziehen, um zu verschieben. Antippen, um ${Z.art === 'B' ? 'den Magneten zu drehen' : Z.art === 'R' ? 'die Maße zu ändern' : Z.art === 'S' ? 'die Stromrichtung zu ändern' : 'den Wert zu ändern'}. Mehrere auswählen: einen Rahmen auf freier Fläche aufziehen oder mit gedrückter Umschalttaste antippen.`; }
     else if (wahl.size > 1) {
       a.className = 'auswahl'; a.innerHTML = `<h2>${wahl.size} Elemente ausgewählt</h2>Ziehe eines davon, dann bewegen sich alle gemeinsam.`; aktionen();
     } else {
       a.className = 'auswahl'; a.innerHTML = `<h2>${magnetisch() ? 'Ausgewählter Magnet' : 'Ausgewählte ' + A.name}</h2>`;
       if (k.form === 'ring') { regler(a, 'Außendurchmesser', k, 'D', 1.5, 12, .5, cm); regler(a, 'Durchmesser des Lochs', k, 'loch', 0, 10, .5, cm); regler(a, 'Höhe', k, 'h', .5, 6, .1, cm); }
+      else if (k.form === 'spule') { if (Z.koerper.length !== 2) regler(a, 'Radius', k, 'R', 1, 8, .25, cm); }
       else if (k.form === 'huf') { regler(a, 'Drehung', k, 'w', 0, 345, 15, v => v + '°'); regler(a, 'Länge', k, 'l', 3, 10, .5, cm); regler(a, 'Breite', k, 'b', 2, 8, .2, cm); regler(a, 'Dicke der Schenkel', k, 'd', .4, 2, .1, cm); haken(a, 'Feld zwischen den Schenkeln fast homogen', k, 'homogen'); }
       else if (Z.art === 'B') { regler(a, 'Drehung', k, 'w', 0, 345, 15, v => v + '°'); regler(a, 'Länge', k, 'l', 1.5, 10, .5, cm); regler(a, 'Breite', k, 'b', .6, 4, .2, cm); }
       else if (Z.art === 'G') regler(a, 'Masse', k, 'q', 1, 4, 1);
@@ -700,7 +766,7 @@ function oberflaeche() {
     }
   }
   const [min, max, , text] = A.linien; regler(D, text, Z, 'n', min, max, 1);
-  if (!magnetisch()) { haken(D, 'Äquipotentiallinien', Z, 'pot', true); if (Z.pot) regler(D, 'Anzahl der Stufen', Z, 'stufen', 1, 16, 1); }
+  if (Z.art !== 'S') if (!magnetisch()) { haken(D, 'Äquipotentiallinien', Z, 'pot', true); if (Z.pot) regler(D, 'Anzahl der Stufen', Z, 'stufen', 1, 16, 1); }
   else haken(D, 'Feldlinien im Magneten zeigen', Z, 'innen');
   haken(D, A.probe, Z.probe, 'an', true);
   if (Z.probe.an) regler(D, 'Länge des Kraftpfeils', Z, 'maszstab', .25, 4, .25, v => v + '-fach');
@@ -724,12 +790,12 @@ function hereinholen() { for (const k of [...Z.koerper, Z.probe]) { k.x = Math.m
 /* ---- Auswählen, Ziehen, Tastatur ---- */
 const waehlbar = () => Z.probe.an ? [...Z.koerper, Z.probe] : Z.koerper;
 const finde = id => id === 'probe' ? Z.probe : Z.koerper.find(k => k.id === id);
-const zuNah = (a, b) => a.form === 'ring' ? Math.abs(a.y - b.y) < (a.h + b.h) / 2 - 1e-6 : Math.hypot(a.x - b.x, a.y - b.y) < .7;
+const zuNah = (a, b) => a.form === 'spule' ? Math.abs(a.x - b.x) < .7 : a.form === 'ring' ? Math.abs(a.y - b.y) < (a.h + b.h) / 2 - 1e-6 : Math.hypot(a.x - b.x, a.y - b.y) < .7;
 /* k nach (x, y) bringen; ist k ausgewählt, wandert die ganze Auswahl mit gleichem Abstand mit */
 function setzen(k, x, y) {
   const r = Z.raster ? .25 : .01, G = wahl.has(k.id) ? waehlbar().filter(o => wahl.has(o.id)) : [k];
   const weg = (ziel, f, m) => { const d = Math.round(ziel / r) * r - k[f], w = G.map(o => o[f]); return Math.max(-m - Math.min(...w), Math.min(m - Math.max(...w), d)); };
-  const dx = G.some(o => o.form === 'ring') ? 0 : weg(x, 'x', Z.B / 2), dy = weg(y, 'y', Z.H / 2);
+  const dx = G.some(o => o.form === 'ring') ? 0 : weg(x, 'x', Z.B / 2), dy = G.some(o => o.form === 'spule') ? 0 : weg(y, 'y', Z.H / 2);
   if (Z.art !== 'B' && G.some(g => g !== Z.probe && Z.koerper.some(o => !G.includes(o) && zuNah(o, { ...g, x: g.x + dx, y: g.y + dy })))) return;
   for (const o of G) { o.x = +(o.x + dx).toFixed(4); o.y = +(o.y + dy).toFixed(4); }
   zeichnen();
