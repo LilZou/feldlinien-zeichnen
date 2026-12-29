@@ -30,6 +30,12 @@ label.feld { display:grid; grid-template-columns:auto 1fr; gap:10px; align-items
 label.feld input { min-width:0; padding:6px 8px; background:var(--leiste); border:1px solid var(--umriss); border-radius:6px; }
 label.wahl { display:grid; grid-template-columns:1fr auto; align-items:center; margin-top:9px; }
 label.wahl select { padding:5px 8px; background:var(--leiste); border:1px solid var(--umriss); border-radius:6px; }
+/* Schalter: Der runde Knopf liegt auf der Sonne (hell) oder auf dem Mond (dunkel) */
+#thema { position:relative; flex:none; display:flex; justify-content:space-between; align-items:center; width:64px; height:34px; padding:0 7px; border-radius:17px; background:var(--flaeche); }
+#thema::before { content:""; position:absolute; top:2px; left:2px; width:28px; height:28px; border-radius:50%; background:#ffd257; transition:transform .18s; }
+#thema svg { position:relative; width:18px; height:18px; color:var(--leise); } #thema .sonne { color:#5a3d00; }
+.dunkel #thema::before { transform:translateX(30px); background:#c9d6ee; } .dunkel #thema .sonne { color:var(--leise); } .dunkel #thema .mond { color:#1b2433; }
+@media (prefers-reduced-motion:reduce) { #thema::before { transition:none; } }
 .reihe { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 label.regler { display:grid; grid-template-columns:1fr auto; margin-top:9px; }
 label.regler input { grid-column:1/3; width:100%; margin:2px 0 0; accent-color:var(--akzent); }
@@ -62,7 +68,7 @@ main { min-width:0; min-height:0; display:grid; grid-template-rows:minmax(0,1fr)
 </head>
 <body>
 <aside>
-  <header><h1>Feldlinien zeichnen</h1><button id="thema"></button></header>
+  <header><h1>Feldlinien zeichnen</h1><button id="thema" role="switch" aria-label="Dunkle Oberfläche"><svg class="sonne" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.8" fill="currentColor"/><path d="M19.6 12.0L22.4 12.0M17.4 17.4L19.4 19.4M12.0 19.6L12.0 22.4M6.6 17.4L4.6 19.4M4.4 12.0L1.6 12.0M6.6 6.6L4.6 4.6M12.0 4.4L12.0 1.6M17.4 6.6L19.4 4.6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><svg class="mond" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.6A8.6 8.6 0 0 1 9.4 4 8.6 8.6 0 1 0 20 14.6Z" fill="currentColor"/></svg></button></header>
   <div class="vorlagen" id="vorlagen"></div>
   <div id="koerper"></div>
   <h2>Darstellung</h2>
@@ -955,7 +961,7 @@ $('kopieren').onclick = async () => { try { await navigator.clipboard.write([new
 /* Hell oder dunkel: anfangs wie das System, danach wie zuletzt gewählt */
 let dunkel = matchMedia('(prefers-color-scheme: dark)').matches;
 try { const m = localStorage.getItem('feldlinien-thema'); if (m) dunkel = m === 'dunkel'; } catch {}
-function thema() { document.documentElement.classList.toggle('dunkel', dunkel); $('thema').textContent = dunkel ? 'Hell' : 'Dunkel'; $('thema').title = `Oberfläche auf ${dunkel ? 'hell' : 'dunkel'} umschalten`; }
+function thema() { document.documentElement.classList.toggle('dunkel', dunkel); $('thema').setAttribute('aria-checked', dunkel); $('thema').title = `Oberfläche auf ${dunkel ? 'hell' : 'dunkel'} umschalten`; }
 $('thema').onclick = () => { dunkel = !dunkel; thema(); try { localStorage.setItem('feldlinien-thema', dunkel ? 'dunkel' : 'hell'); } catch {} };
 thema(); verlaufKnoepfe();
 
