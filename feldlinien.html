@@ -39,7 +39,6 @@ output { font-variant-numeric:tabular-nums; }
 .auswahl { margin-top:12px; padding:10px 12px; border:1px solid var(--rand); border-radius:8px; background:var(--flaeche); }
 .auswahl h2 { margin-top:0; }
 button:disabled { opacity:.45; cursor:default; }
-.reihe.verlauf { margin:0 0 8px; }
 dialog { max-width:420px; padding:20px; color:var(--tinte); background:var(--leiste); border:1px solid var(--umriss); border-radius:10px; }
 dialog::backdrop { background:rgb(10 15 25 / .5); }
 dialog h2 { margin:0 0 6px; font-size:18px; } dialog p { margin:0 0 14px; }
@@ -48,19 +47,22 @@ details { margin-top:18px; } summary { cursor:pointer; font-weight:600; }
 .hinweis { margin:12px 0 0; font-size:13.5px; color:var(--leise); }
 .rechtliches { line-height:1.8; } .rechtliches a { color:inherit; margin-right:8px; }
 main { min-width:0; min-height:0; display:grid; grid-template-rows:minmax(0,1fr) auto; gap:12px; padding:20px; }
-.leiste { display:flex; gap:6px; align-items:center; justify-content:flex-end; } .leiste .hinweis { margin:0 auto 0 0; } #voll { min-width:68px; font-variant-numeric:tabular-nums; }
-.finger { display:none; } @media (pointer:coarse) { .maus { display:none; } .finger { display:inline; } }
+.leiste { container-type:inline-size; display:flex; gap:6px; align-items:center; } .leiste button { white-space:nowrap; } .leiste .hinweis { flex:1; margin:0 6px; text-align:center; }
+#voll { min-width:68px; font-variant-numeric:tabular-nums; }
+@container (max-width:860px) { .leiste .hinweis span { display:none; } }
+@container (max-width:560px) { .lang { display:none; } }
+@container (max-width:350px) { .leiste { gap:4px; } .leiste button { padding:7px 5px; } .leiste .hinweis { margin:0; } #voll { min-width:56px; } }
+.finger { display:none; } @media (pointer:coarse) { .leiste .maus { display:none; } .finger { display:inline; } }
 #bild { display:block; width:100%; height:100%; min-height:0; touch-action:none; }
 #bild [data-id] { cursor:grab; }
 #bild [data-id]:focus { outline:none; }
 #meldung { min-height:1.4em; margin:8px 0 0; font-size:14px; }
-@media (max-width:760px) { body { height:auto; grid-template-columns:1fr; } main { order:-1; height:calc(58vw + 48px); min-height:300px; padding:8px; gap:8px; position:sticky; top:0; background:var(--flaeche); border-bottom:1px solid var(--rand); } aside { border:0; } .leiste .hinweis { display:none; } }
+@media (max-width:760px) { body { height:auto; grid-template-columns:1fr; } main { order:-1; height:calc(58vw + 48px); min-height:300px; padding:8px; gap:8px; position:sticky; top:0; z-index:1; background:var(--flaeche); border-bottom:1px solid var(--rand); } aside { border:0; } }
 </style>
 </head>
 <body>
 <aside>
   <header><h1>Feldlinien zeichnen</h1><button id="thema"></button></header>
-  <div class="reihe verlauf"><button id="zurueck" title="Strg+Z">↶ Rückgängig</button><button id="vor" title="Strg+Y">↷ Wiederholen</button></div>
   <div class="vorlagen" id="vorlagen"></div>
   <div id="koerper"></div>
   <h2>Darstellung</h2>
@@ -78,7 +80,8 @@ main { min-width:0; min-height:0; display:grid; grid-template-rows:minmax(0,1fr)
   <p class="hinweis rechtliches">© 2026 Patrick Hetzel, <a href="https://github.com/LilZou/feldlinien-zeichnen">freie Software (GPL)</a><br><a href="https://maphinf.de">MaPhInf</a> <a href="https://maphinf.de/impressum.html">Impressum</a> <a href="https://maphinf.de/datenschutz.html">Datenschutz</a></p>
 </aside>
 <main><svg id="bild" xmlns="http://www.w3.org/2000/svg" aria-label="Feldlinienbild"></svg>
-  <div class="leiste"><p class="hinweis"><span class="maus">Mausrad: zoomen. Rechte Maustaste: verschieben.</span><span class="finger">Mit zwei Fingern zoomen und verschieben.</span></p>
+  <div class="leiste"><button id="zurueck" title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶<span class="lang"> Rückgängig</span></button><button id="vor" title="Wiederholen (Strg+Y)" aria-label="Wiederholen">↷<span class="lang"> Wiederholen</span></button>
+    <p class="hinweis"><span class="maus">Mausrad: zoomen. Rechte Maustaste: verschieben.</span><span class="finger">Mit zwei Fingern zoomen und verschieben.</span></p>
     <button id="kleiner" aria-label="Verkleinern">−</button><button id="voll" title="Zurück auf 100 %">100 %</button><button id="groesser" aria-label="Vergrößern">+</button><button id="autozoom" title="Alle Körper gut sichtbar ins Bild holen">Auto-Zoom</button></div></main>
 <dialog id="frage" aria-labelledby="fragetext">
   <h2 id="fragetext">Änderungen speichern?</h2>
