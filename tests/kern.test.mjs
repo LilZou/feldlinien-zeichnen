@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const html = readFileSync(new URL('../feldlinien.html', import.meta.url), 'utf8');
 const kern = html.match(/<script id="kern">([\s\S]*?)<\/script>/)[1];
-const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,hufMasse,zeichnungLesen,zeichnungSchreiben,schleifePsi,bandPsi,ringfeld,ringLinien,imRing,spulenfeld,spulenLinien,raster,konturen,zuschneiden};')();
+const K = new Function(kern + '\nreturn {strecke,streckePot,streckeFeld,punktFeld,punktLinien,kondensator,kondensatorLinien,randMax,magnetfeld,magnetLinien,imMagnet,hufMasse,zeichnungLesen,zeichnungSchreiben,schleifePsi,bandPsi,ringfeld,ringLinien,imRing,spulenfeld,spulenLinien,raster,konturen,zuschneiden,pfeilKreis,stelle};')();
 const nah = (a, b, t) => assert.ok(Math.abs(a - b) < t, `${a} statt ${b}`);
 
 test('Feld der Strecke ist der negative Gradient des Potentials', () => {
@@ -163,3 +163,10 @@ test('Spulen: Linien geschlossen oder bis zum Rand, richtige Richtung, spiegelbi
   }
 });
 test('Version steht genau einmal als Datum in der Fußzeile', () => assert.equal(html.match(/<span class="version">Version \d\d\.\d\d\.\d{4}(-\d+)?<\/span>/g)?.length, 1));
+test('Pfeile um eine Ladung liegen auf einem Kreis und überlappen nicht', () => {
+  const stern = (n, l) => Array.from({ length: n }, (_, i) => { const w = 2 * Math.PI * i / n; return [[0, 0], [l * Math.cos(w), l * Math.sin(w)]]; });
+  assert.ok(K.pfeilKreis(stern(12, 5), 2, .33, .27).every(s => Math.abs(s - 2) < 1e-9)); // genug Platz: gewünschter Abstand
+  const viele = K.pfeilKreis(stern(48, 5), 2, .33, .27); assert.ok(viele.every(s => s !== null && s > 2.4 && Math.abs(s - viele[0]) < 1e-9)); // größerer Kreis
+  const eng = stern(48, 1.5), da = K.pfeilKreis(eng, 1, .33, .27).map((s, i) => s === null ? null : K.stelle(eng[i], s)).filter(Boolean); assert.ok(da.length > 10 && da.length < 48);
+  for (const a of da) for (const b of da) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > .31);
+});
