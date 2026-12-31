@@ -162,3 +162,4 @@ test('Spulen: Linien geschlossen oder bis zum Rand, richtige Richtung, spiegelbi
     assert.equal(oben * 2, L.length);
   }
 });
+test('Version steht genau einmal als Datum in der Fußzeile', () => assert.equal(html.match(/<span class="version">Version \d\d\.\d\d\.\d{4}(-\d+)?<\/span>/g)?.length, 1));
